@@ -320,6 +320,30 @@ export async function importEncryptedBackup(rawJson: string, passphrase: string)
 }
 
 export function getWsUrl(): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws`;
+  const localFallback = (): string => {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  };
+
+  const configuredUrl = import.meta.env.VITE_MATCH_SERVER_URL?.trim();
+  if (!configuredUrl) return localFallback();
+
+  try {
+    const endpoint = new URL(configuredUrl);
+
+    if (endpoint.protocol === 'https:') endpoint.protocol = 'wss:';
+    else if (endpoint.protocol === 'http:') endpoint.protocol = 'ws:';
+
+    if (endpoint.protocol !== 'wss:' && endpoint.protocol !== 'ws:') {
+      return localFallback();
+    }
+
+    const basePath = endpoint.pathname.replace(/\/+$/, '');
+    endpoint.pathname = basePath.endsWith('/ws') ? basePath : `${basePath}/ws`;
+    endpoint.search = '';
+    endpoint.hash = '';
+    return endpoint.toString();
+  } catch {
+    return localFallback();
+  }
 }
