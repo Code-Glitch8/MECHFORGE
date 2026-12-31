@@ -40,10 +40,10 @@ export const ARENA_CONFIGS = {
       { x: 13, y: -2.2, z: 10, radius: 3.0, vx: 6, vy: 17, vz: 6 }
     ],
     hazards: [
-      { id: 'cb_lava_pit_nw', kind: 'lava', x: -12, z: -12, width: 12, depth: 12, radius: 6, intensity: 14 },
-      { id: 'cb_lava_pit_se', kind: 'lava', x: 12, z: 12, width: 12, depth: 12, radius: 6, intensity: 14 },
-      { id: 'cb_lava_pit_ne', kind: 'lava', x: 12, z: -12, width: 12, depth: 12, radius: 6, intensity: 14 },
-      { id: 'cb_lava_pit_sw', kind: 'lava', x: -12, z: 12, width: 12, depth: 12, radius: 6, intensity: 14 }
+      { id: 'cb_lava_pit_nw', kind: 'lava', x: -22, y: -2.08, z: -9, width: 16, depth: 6, radius: 6, intensity: 14 },
+      { id: 'cb_lava_pit_se', kind: 'lava', x: 22, y: -2.08, z: 9, width: 16, depth: 6, radius: 6, intensity: 14 },
+      { id: 'cb_lava_pit_ne', kind: 'lava', x: 22, y: -2.08, z: -9, width: 16, depth: 6, radius: 6, intensity: 14 },
+      { id: 'cb_lava_pit_sw', kind: 'lava', x: -22, y: -2.08, z: 9, width: 16, depth: 6, radius: 6, intensity: 14 }
     ]
   },
   frostbite_foundry: {
@@ -611,7 +611,7 @@ export class AuthoritativeMatch {
         continue;
       }
       if (Math.hypot(a.x - hz.x, a.z - hz.z) < hz.radius) {
-        if (hz.kind === 'lava' && !st.canFly) this.damage(a, hz.intensity * dt, null, '#ff5c28');
+        if (hz.kind === 'lava' && !st.canFly && a.y <= (this.arena.pitFloorY ?? -2.2) + 0.85) this.damage(a, hz.intensity * dt, null, '#ff5c28');
         else if (hz.kind === 'cryo') { a.slowTimer = Math.max(a.slowTimer, 0.5); a.heat = Math.max(0, a.heat - 20 * dt); }
         else if ((hz.kind === 'electric' || hz.kind === 'surge') && !st.canFly) { this.damage(a, hz.intensity * dt, null, '#38bdf8'); a.empTimer = Math.max(a.empTimer, 0.4); }
         else if (hz.kind === 'steam') { this.damage(a, hz.intensity * dt, null, '#d8edf5'); a.vy = Math.max(a.vy, 6); }
@@ -634,42 +634,7 @@ export class AuthoritativeMatch {
       if (cs > maxSpd) { a.vx = (a.vx / cs) * maxSpd; a.vz = (a.vz / cs) * maxSpd; }
     }
 
-    if (a.legsDestroyedCount === 1 && a.y <= 0.24 && wm > 0.2 && !a.liveCanFly) {
-      a.oneLegHopTimer -= dt;
-      if (a.oneLegHopTimer <= 0) { a.oneLegHopTimer = 0.54; a.vy = Math.max(a.vy, 6.2); }
-    }
-
-    if (inp.jump && a.anchorTimer <= 0) {
-      if (a.liveCanFly) {
-        if (a.energy > 3) { a.vy = Math.min(15, a.vy + 26 * dt); a.energy = Math.max(0, a.energy - 10 * dt); }
-      } else if (a.y <= 0.24 && a.jumpCd <= 0) {
-        a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.liveJump * 1.15);
-        a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
-      }
-    }
-
-    const prevVy = a.vy;
-    a.x += a.vx * dt;
-    a.z += a.vz * dt;
-    a.y += a.vy * dt;
-    if (a.liveCanFly) {
-      a.vy -= 8.0 * dt;
-      a.vy *= Math.pow(0.32, dt);
-      a.y = clamp(a.y, 0, 12.0);
-    } else {
-      if (a.y > 0 || a.vy > 0) a.vy -= 26 * dt;
-      if (a.y < 0) {
-        if (a.wasAirborne && prevVy < -4.5) this.events.push({ kind: 'land', actorId: a.id, x: a.x, y: 0, z: a.z, color: '#cfe0f0', impactVy: Math.abs(prevVy) });
-        a.y = 0; a.vy = 0;
-      }
-    }
-    a.wasAirborne = a.y > 0.3;
-
-    const damp = Math.pow(wm < 0.05 && this.arena.surfaceType !== 'ice' ? this.arena.friction * 0.88 : this.arena.friction, dt * 60);
-    a.vx *= damp;
-    a.vz *= damp;
-
-    // Static & rotating OBB obstacle collision + walkable elevation decks/ramps/launch pads!
+    // Hoist arenaSupport so jump, one-leg hop, and lava depth all share the exact deck/ramp height!
     const arenaSupport = (x, z, curY) => {
       let best = this.arena.pitFloorY !== undefined ? this.arena.pitFloorY : 0;
       if (this.arena.ramps) {
@@ -697,9 +662,93 @@ export class AuthoritativeMatch {
       }
       return best;
     };
+    const supBefore = arenaSupport(a.x, a.z, a.y);
 
+    if (a.legsDestroyedCount === 1 && a.y <= supBefore + 0.24 && wm > 0.2 && !a.liveCanFly) {
+      a.oneLegHopTimer -= dt;
+      if (a.oneLegHopTimer <= 0) { a.oneLegHopTimer = 0.54; a.vy = Math.max(a.vy, 6.2); }
+    }
+
+    if (inp.jump && a.anchorTimer <= 0) {
+      if (a.liveCanFly) {
+        if (a.energy > 3) { a.vy = Math.min(15, a.vy + 26 * dt); a.energy = Math.max(0, a.energy - 10 * dt); }
+      } else if (a.y <= supBefore + 0.24 && a.jumpCd <= 0) {
+        a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.liveJump * 1.15);
+        a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
+      }
+    }
+
+    const prevVy = a.vy;
+    const r = 1.65;
+    // Sub-stepped integration + solid OBB & ramp-side collision (prevents knockback wall clipping & entering ramp sides!)
+    const moveStep = Math.hypot(a.vx, a.vz) * dt;
+    const subSteps = Math.max(1, Math.min(4, Math.ceil(moveStep / 0.7)));
+    const subDt = dt / subSteps;
+    for (let s = 0; s < subSteps; s++) {
+      a.x += a.vx * subDt;
+      a.z += a.vz * subDt;
+      for (const obs of this.arena.obstacles) {
+        const rot = obs.kind === 'rotor' ? this.elapsed * (obs.rotSpeed || 0.42) : (obs.rotation || 0);
+        const topY = (obs.kind === 'bridge' || obs.kind === 'platform') ? (obs.y ?? obs.height) : (obs.y ?? 0) + obs.height;
+        const botY = topY - obs.height;
+        if (a.y + 4.9 <= botY || a.y >= topY - 0.55) continue;
+        const dx = a.x - obs.x, dz = a.z - obs.z;
+        const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
+        const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
+        const hx = obs.width / 2 + r, hz = obs.depth / 2 + r;
+        if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
+          const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
+          const nxL = px < pz ? (lx >= 0 ? px : -px) : 0;
+          const nzL = px < pz ? 0 : (lz >= 0 ? pz : -pz);
+          a.x += nxL * Math.cos(rot) - nzL * Math.sin(rot);
+          a.z += nxL * Math.sin(rot) + nzL * Math.cos(rot);
+        }
+      }
+      if (this.arena.ramps) {
+        for (const rp of this.arena.ramps) {
+          const l = Math.hypot(rp.dirX, rp.dirZ) || 1;
+          const ux = rp.dirX / l, uz = rp.dirZ / l;
+          const rx = -uz, rz = ux;
+          const dx = a.x - rp.x, dz = a.z - rp.z;
+          const along = dx * ux + dz * uz, across = dx * rx + dz * rz;
+          const halfL = rp.length / 2 + r * 0.65, halfW = rp.width / 2 + r * 0.65;
+          if (Math.abs(along) < halfL && Math.abs(across) < halfW) {
+            const t = clamp((along + rp.length / 2) / Math.max(0.01, rp.length), 0, 1);
+            const ry = rp.lowY + (rp.highY - rp.lowY) * t;
+            if (a.y < ry - 1.15 && a.y + 4.9 > rp.lowY + 0.15) {
+              const pushSide = halfW - Math.abs(across);
+              const pushBack = halfL - along;
+              if (pushSide <= pushBack) {
+                const sgn = across >= 0 ? 1 : -1;
+                a.x += rx * sgn * pushSide; a.z += rz * sgn * pushSide;
+              } else {
+                a.x += ux * pushBack; a.z += uz * pushBack;
+              }
+            }
+          }
+        }
+      }
+    }
+    a.y += a.vy * dt;
     const supY = arenaSupport(a.x, a.z, a.y);
-    if (a.y < supY) { a.y = supY; a.vy = Math.max(0, a.vy); }
+    if (a.liveCanFly) {
+      a.vy -= 8.0 * dt;
+      a.vy *= Math.pow(0.32, dt);
+      if (a.y < supY) { a.y = supY; a.vy = Math.max(0, a.vy); }
+      a.y = Math.min(a.y, supY + 12.0);
+    } else {
+      if (a.y > supY || a.vy > 0) a.vy -= 26 * dt;
+      if (a.y <= supY) {
+        if (a.wasAirborne && prevVy < -4.5) this.events.push({ kind: 'land', actorId: a.id, x: a.x, y: supY, z: a.z, color: '#cfe0f0', impactVy: Math.abs(prevVy) });
+        a.y = supY; a.vy = Math.max(0, a.vy);
+      }
+    }
+    a.wasAirborne = a.y > supY + 0.3;
+
+    const damp = Math.pow(wm < 0.05 && this.arena.surfaceType !== 'ice' ? this.arena.friction * 0.88 : this.arena.friction, dt * 60);
+    a.vx *= damp;
+    a.vz *= damp;
+
     if (this.arena.hasLavaFloor && this.arena.pitFloorY !== undefined && a.y <= this.arena.pitFloorY + 0.55 && !st.canFly) {
       this.damage(a, 15 * dt, null, '#ff5c28');
     }
@@ -712,25 +761,6 @@ export class AuthoritativeMatch {
       }
     }
     a.launchCd = Math.max(0, (a.launchCd || 0) - dt);
-
-    const r = 1.65;
-    for (const obs of this.arena.obstacles) {
-      const rot = obs.kind === 'rotor' ? this.elapsed * (obs.rotSpeed || 0.42) : (obs.rotation || 0);
-      const topY = (obs.kind === 'bridge' || obs.kind === 'platform') ? (obs.y ?? obs.height) : (obs.y ?? 0) + obs.height;
-      const botY = topY - obs.height;
-      if (a.y + 4.4 <= botY || a.y >= topY - 0.55) continue;
-      const dx = a.x - obs.x, dz = a.z - obs.z;
-      const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
-      const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
-      const hx = obs.width / 2 + r, hz = obs.depth / 2 + r;
-      if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
-        const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
-        const nxL = px < pz ? (lx >= 0 ? px : -px) : 0;
-        const nzL = px < pz ? 0 : (lz >= 0 ? pz : -pz);
-        a.x += nxL * Math.cos(rot) - nzL * Math.sin(rot);
-        a.z += nxL * Math.sin(rot) + nzL * Math.cos(rot);
-      }
-    }
 
     const dc = Math.hypot(a.x, a.z);
     if (dc > this.arena.radius - 1.3) {

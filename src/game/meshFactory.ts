@@ -499,15 +499,16 @@ function bindBlenderPart(src: THREE.Object3D, ctx: BuildCtx): BoundPartResult {
       elbow = obj;
     } else if (obj.name.startsWith('barrel_') && !barrel) {
       barrel = obj;
-    } else if (obj.name.startsWith('hip_')) {
-      const side = obj.name.endsWith('_R') ? 1 : -1;
-      const kneeName = side > 0 ? 'knee_R' : 'knee_L';
-      const ankleName = side > 0 ? 'ankle_R' : 'ankle_L';
+    } else if (/^hip_[RL](\D|$)/.test(obj.name)) {
+      // Blender appends .001/.002... suffixes to duplicate empty names across the 18 leg rigs!
+      const side = obj.name.startsWith('hip_R') ? 1 : -1;
+      const kneePrefix = side > 0 ? 'knee_R' : 'knee_L';
+      const anklePrefix = side > 0 ? 'ankle_R' : 'ankle_L';
       let knee: THREE.Object3D | undefined;
       let ankle: THREE.Object3D | undefined;
       obj.traverse((c) => {
-        if (!knee && c !== obj && c.name === kneeName) knee = c;
-        if (!ankle && c !== obj && c.name === ankleName) ankle = c;
+        if (!knee && c !== obj && c.name.startsWith(kneePrefix)) knee = c;
+        if (!ankle && c !== obj && c.name.startsWith(anklePrefix)) ankle = c;
       });
       ctx.legPivots.push({ hip: obj, knee, ankle, side, index: side > 0 ? 0 : 1 });
     } else if (obj.name.startsWith('flame_')) {
@@ -1093,18 +1094,18 @@ export function animateRobotRig(
   st.lastFacing = facing;
 
   // Smooth animation state blending (idle <-> walk <-> run <-> boost!)
-  const normSpd = Math.min(1.5, spd / 15.5);
+  const normSpd = Math.min(1.6, spd / 10.5);
   st.blendSpeed = THREE.MathUtils.lerp(st.blendSpeed, normSpd, Math.min(1, dt * weight.stopStiffness));
-  const targetRun = spd > 10.5 ? Math.min(1, (spd - 10.5) / 10.5) : 0;
-  st.runBlend = THREE.MathUtils.lerp(st.runBlend, targetRun, Math.min(1, dt * 7));
-  st.fwdBlend = THREE.MathUtils.lerp(st.fwdBlend, spd > 0.4 ? Math.max(-1, Math.min(1, localFwd / Math.max(1, spd))) : 0, Math.min(1, dt * 9));
-  st.strafeBlend = THREE.MathUtils.lerp(st.strafeBlend, spd > 0.4 ? Math.max(-1, Math.min(1, localRight / Math.max(1, spd))) : 0, Math.min(1, dt * 9));
+  const targetRun = spd > 9.5 ? Math.min(1, (spd - 9.5) / 9.5) : 0;
+  st.runBlend = THREE.MathUtils.lerp(st.runBlend, targetRun, Math.min(1, dt * 8));
+  st.fwdBlend = THREE.MathUtils.lerp(st.fwdBlend, spd > 0.35 ? Math.max(-1, Math.min(1, localFwd / Math.max(1, spd))) : 0, Math.min(1, dt * 10));
+  st.strafeBlend = THREE.MathUtils.lerp(st.strafeBlend, spd > 0.35 ? Math.max(-1, Math.min(1, localRight / Math.max(1, spd))) : 0, Math.min(1, dt * 10));
   st.ramBlend = THREE.MathUtils.lerp(st.ramBlend, ramActive ? 1 : 0, Math.min(1, dt * 14));
 
-  // Advance gait phase smoothly according to actual speed & chassis weight!
+  // Advance gait phase expressively according to actual speed & chassis weight!
   const moveDirSign = st.fwdBlend < -0.25 ? -1 : 1;
-  const gaitFreq = (0.35 + st.blendSpeed * 3.8 + st.runBlend * 2.1 + (boosting ? 1.2 : 0)) * weight.gaitRate;
-  st.phase += dt * gaitFreq * Math.PI * 1.45 * moveDirSign;
+  const gaitFreq = (0.3 + st.blendSpeed * 4.4 + st.runBlend * 2.4 + (boosting ? 1.4 : 0)) * weight.gaitRate;
+  st.phase += dt * gaitFreq * Math.PI * 1.4 * moveDirSign;
 
   // Landing spring squash & hit stagger springs
   [st.squashY, st.squashVel] = stepSpring(st.squashY, st.squashVel, 0, 48, 8.5, dt);
@@ -1131,119 +1132,123 @@ export function animateRobotRig(
     m.emissiveIntensity = flashActive ? 0.55 : 0.0;
   });
 
-  // Body height: weight-shift bob + squash compression + both-legs collapse drop + emergency hop!
+  // Body height: bold weight-shift bob + squash compression + both-legs drop + dramatic one-leg hop!
   const oneLeg = legsOut === 1;
   const noLegs = legsOut >= 2;
   const moveFactor = Math.min(1, st.blendSpeed);
   const strideSin = Math.sin(st.phase);
   const strideAbs = Math.abs(strideSin);
-  const idleBreath = Math.sin(time * 1.85) * 0.032;
-  const doubleStepBob = -Math.pow(strideAbs, 1.4) * weight.bodyBob * moveFactor * (1 + st.runBlend * 0.45);
+  const idleBreath = Math.sin(time * 2.2) * 0.065;
+  const doubleStepBob = Math.cos(st.phase * 2) * -(weight.bodyBob * 1.55) * moveFactor * (1 + st.runBlend * 0.55);
   const dropForNoLegs = noLegs && !airborne ? -1.45 : 0;
-  const hopBob = oneLeg && !airborne && moveFactor > 0.15 ? Math.abs(Math.sin(time * 7.2)) * 0.24 : 0;
-  const baseY = rig.baseGroundOffset + dropForNoLegs + (airborne ? Math.sin(time * 3.0) * rig.hoverAmplitude + 0.18 : idleBreath + doubleStepBob + hopBob) + st.squashY * 0.65;
+  const hopT = time * 6.8;
+  const hopBob = oneLeg && !airborne ? Math.pow(Math.max(0, Math.sin(hopT)), 0.7) * (0.28 + moveFactor * 0.62) : 0;
+  const shuffleBob = noLegs && !airborne && moveFactor > 0.1 ? Math.abs(Math.sin(time * 6.0)) * 0.18 : 0;
+  const baseY = rig.baseGroundOffset + dropForNoLegs + (airborne ? Math.sin(time * 3.0) * rig.hoverAmplitude + 0.22 : idleBreath + doubleStepBob + hopBob + shuffleBob) + st.squashY * 0.78;
   rig.bodyGroup.position.y = baseY;
 
-  // Whole-body lean (forward acceleration lean + strafe banking + emergency ram brace + hit stagger!)
-  const leanFwd = st.fwdBlend * weight.leanMax * moveFactor + (boosting ? 0.14 : 0) + st.ramBlend * 0.34;
-  const leanSide = -st.strafeBlend * 0.12 * moveFactor - THREE.MathUtils.clamp(st.turnVel * 0.04, -0.1, 0.1);
-  rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, leanFwd + st.hitPitch * 0.55, Math.min(1, dt * 12));
-  rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(rig.bodyGroup.rotation.z, leanSide + st.hitRoll * 0.55, Math.min(1, dt * 12));
+  // Whole-body lean (strong sprint lean + strafe bank + hop tilt + emergency ram brace + hit stagger!)
+  const leanFwd = st.fwdBlend * (weight.leanMax + 0.12 * st.runBlend) * moveFactor + (boosting ? 0.18 : 0) + st.ramBlend * 0.36 + (noLegs && moveFactor > 0.1 ? Math.sin(time * 6.0) * 0.14 : 0);
+  const hopRoll = oneLeg ? (inp.limbStates?.legR.destroyed ? -0.18 : 0.18) + Math.cos(hopT) * 0.08 * moveFactor : 0;
+  const leanSide = -st.strafeBlend * 0.16 * moveFactor - THREE.MathUtils.clamp(st.turnVel * 0.05, -0.14, 0.14) + hopRoll;
+  rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, leanFwd + st.hitPitch * 0.55, Math.min(1, dt * 13));
+  rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(rig.bodyGroup.rotation.z, leanSide + st.hitRoll * 0.55, Math.min(1, dt * 13));
 
   // Torso lateral weight shift toward planted leg + twist counterbalance + firing recoil twist!
   const supportShift = oneLeg
-    ? (inp.limbStates?.legR.destroyed ? -0.22 : 0.22)
-    : strideSin * weight.lateralShift * moveFactor;
-  rig.torsoGroup.position.x = THREE.MathUtils.lerp(rig.torsoGroup.position.x, supportShift, Math.min(1, dt * 11));
-  rig.torsoGroup.position.y = 0.52 + st.squashY * 0.22;
-  const torsoTwist = -strideSin * moveFactor * (0.055 + st.runBlend * 0.075) + st.torsoRecoilYaw;
+    ? (inp.limbStates?.legR.destroyed ? -0.30 : 0.30)
+    : strideSin * (weight.lateralShift * 1.65) * moveFactor;
+  rig.torsoGroup.position.x = THREE.MathUtils.lerp(rig.torsoGroup.position.x, supportShift, Math.min(1, dt * 12));
+  rig.torsoGroup.position.y = 0.52 + Math.sin(time * 2.2) * 0.03 + st.squashY * 0.28;
+  const torsoTwist = -strideSin * moveFactor * (0.11 + st.runBlend * 0.09) + st.torsoRecoilYaw;
   rig.torsoGroup.rotation.y = torsoTwist;
-  rig.torsoGroup.rotation.x = st.torsoRecoilPitch + st.hitPitch * 0.45 + (st.ramBlend * 0.14);
-  rig.torsoGroup.rotation.z = st.hitRoll * 0.45 - supportShift * 0.22;
+  rig.torsoGroup.rotation.x = st.torsoRecoilPitch + st.hitPitch * 0.45 + (st.ramBlend * 0.14) + (oneLeg ? Math.sin(hopT) * 0.12 : 0);
+  rig.torsoGroup.rotation.z = st.hitRoll * 0.45 - supportShift * 0.28;
 
   // Stabilized mechanical head (tracks aim/turn ahead, counter-stabilizes torso bounce & twist!)
   if (rig.headGroup) {
     const sensorDisabled = partStates
       ? Object.values(partStates).some((p) => p.slotRole === 'sensor' && (p.disabled || p.destroyed))
       : false;
-    const headScan = sensorDisabled ? -0.25 : (spd < 0.8 ? Math.sin(time * 0.85) * 0.18 : THREE.MathUtils.clamp(st.turnVel * 0.08, -0.22, 0.22));
+    const headScan = sensorDisabled ? -0.25 : (spd < 0.8 ? Math.sin(time * 1.1) * 0.24 : THREE.MathUtils.clamp(st.turnVel * 0.1, -0.26, 0.26));
     rig.headGroup.rotation.y = THREE.MathUtils.lerp(rig.headGroup.rotation.y, headScan - torsoTwist * 0.72, Math.min(1, dt * 10));
-    rig.headGroup.rotation.x = THREE.MathUtils.lerp(rig.headGroup.rotation.x, (sensorDisabled ? 0.24 : (inp.aimPitch ?? 0) * -0.42) - st.torsoRecoilPitch * 0.5, Math.min(1, dt * 10));
+    rig.headGroup.rotation.x = THREE.MathUtils.lerp(rig.headGroup.rotation.x, (sensorDisabled ? 0.26 : (inp.aimPitch ?? 0) * -0.45) - st.torsoRecoilPitch * 0.5, Math.min(1, dt * 10));
   }
 
-  // Articulated legs: true planted-stance vs swing-lift + knee bend + ankle heel-strike/toe-off!
-  const crouchAmp = Math.max(0, -st.squashY) * 1.15;
+  // Expressive articulated humanoid legs: high knee lift, strong stride, real ankle heel-strike/toe-off & dramatic one-leg hopping!
+  const crouchAmp = Math.max(0, -st.squashY) * 1.3;
   for (const leg of rig.legPivots) {
     if (!leg.hip.visible) continue;
     if (airborne) {
-      // Dynamic mid-air tuck (offset left/right slightly for powerful silhouette!)
-      const tuck = leg.side > 0 ? 0.34 : 0.16;
-      leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, tuck, Math.min(1, dt * 9));
-      leg.hip.rotation.z = THREE.MathUtils.lerp(leg.hip.rotation.z, leg.side * 0.06, Math.min(1, dt * 8));
-      if (leg.knee) leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, leg.side > 0 ? 0.58 : 0.26, Math.min(1, dt * 9));
-      if (leg.ankle) leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, 0.28, Math.min(1, dt * 9));
+      // Heroic forward knee-lift jump pose: leading thigh drives forward (-X), shin tucks back (+X)!
+      const tuck = leg.side > 0 ? -0.48 : -0.14;
+      leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, tuck, Math.min(1, dt * 11));
+      leg.hip.rotation.z = THREE.MathUtils.lerp(leg.hip.rotation.z, leg.side * 0.08, Math.min(1, dt * 9));
+      if (leg.knee) leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, leg.side > 0 ? 0.98 : 0.42, Math.min(1, dt * 11));
+      if (leg.ankle) leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, 0.36, Math.min(1, dt * 11));
       continue;
     }
 
     if (oneLeg) {
-      // One-leg hopping gait!
-      const h = Math.sin(time * 7.2);
-      leg.hip.rotation.x = -0.18 + h * 0.22 * moveFactor;
-      leg.hip.rotation.z = -leg.side * 0.1;
-      if (leg.knee) leg.knee.rotation.x = Math.max(0.08, 0.28 - h * 0.28 + crouchAmp);
-      if (leg.ankle) leg.ankle.rotation.x = -0.1 + h * 0.18;
+      // Unmistakable dramatic one-leg crouch -> spring launch -> airborne extend hop!
+      const h = Math.sin(hopT);
+      const crouch = Math.max(0, -h);
+      const lift = Math.max(0, h);
+      leg.hip.rotation.x = -crouch * 0.56 + lift * 0.28 + Math.sin(st.phase) * 0.18 * moveFactor;
+      leg.hip.rotation.z = -leg.side * 0.12;
+      if (leg.knee) leg.knee.rotation.x = crouch * 1.05 + 0.14 + crouchAmp;
+      if (leg.ankle) leg.ankle.rotation.x = -crouch * 0.42 + lift * 0.45;
       continue;
     }
 
     const legPhase = st.phase + (leg.side > 0 ? 0 : Math.PI);
     const sp = Math.sin(legPhase);
     const cp = Math.cos(legPhase);
-    const swingRatio = Math.max(0, -cp); // 1 during mid-swing forward lift, 0 during stance planted support!
-    const strideAmp = (0.34 + st.runBlend * 0.30) * weight.strideLen * moveFactor;
-    const strafeSpread = Math.sin(legPhase) * st.strafeBlend * 0.26 * moveFactor;
+    const swingLift = Math.max(0, -cp); // peaks sharply as leg swings forward!
+    const idleFlex = Math.max(0, Math.sin(time * 2.2) * 0.05) * (1 - moveFactor);
+    const strideAmp = (0.58 + st.runBlend * 0.34) * weight.strideLen * moveFactor;
+    const strafeSpread = sp * st.strafeBlend * 0.34 * moveFactor;
 
-    // Hip drives smoothly forward (swing) & steadily backward (planted stance!)
-    const targetHipX = -sp * strideAmp - crouchAmp * 0.55;
-    leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, targetHipX, Math.min(1, dt * 15));
-    leg.hip.rotation.z = THREE.MathUtils.lerp(leg.hip.rotation.z, strafeSpread, Math.min(1, dt * 14));
+    const targetHipX = -sp * strideAmp - crouchAmp * 0.65 - idleFlex;
+    leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, targetHipX, Math.min(1, dt * 18));
+    leg.hip.rotation.z = THREE.MathUtils.lerp(leg.hip.rotation.z, strafeSpread, Math.min(1, dt * 15));
 
-    // Knee bends strongly during swing lift & landing compression, straightens solidly on planted stance!
     if (leg.knee) {
-      const targetKneeX = swingRatio * (0.58 + st.runBlend * 0.42) * moveFactor + crouchAmp * 1.25;
-      leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, targetKneeX, Math.min(1, dt * 16));
+      const targetKneeX = swingLift * (1.02 + st.runBlend * 0.42) * moveFactor + crouchAmp * 1.35 + idleFlex * 2.0;
+      leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, targetKneeX, Math.min(1, dt * 18));
     }
 
-    // Ankle levels foot cleanly on planted stance, pitches heel-strike / toe-off during swing!
     if (leg.ankle) {
-      const toeOff = Math.max(0, sp) * 0.28 * moveFactor;
-      const targetAnkleX = -(leg.hip.rotation.x + (leg.knee?.rotation.x ?? 0) * 0.72) + toeOff - swingRatio * 0.22 * moveFactor;
-      leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, THREE.MathUtils.clamp(targetAnkleX, -0.55, 0.55), Math.min(1, dt * 18));
+      const toeOff = Math.max(0, sp) * 0.48 * moveFactor;
+      const targetAnkleX = -(leg.hip.rotation.x + (leg.knee?.rotation.x ?? 0) * 0.72) + toeOff - swingLift * 0.34 * moveFactor;
+      leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, THREE.MathUtils.clamp(targetAnkleX, -0.7, 0.7), Math.min(1, dt * 20));
     }
   }
 
-  // Weaponized arms: counter-swing + aim pitch + emergency ram guard tuck + independent recoil/elbow/barrel/melee layers!
+  // Weaponized arms: strong counter-swing + one-leg balance flare + aim pitch + emergency ram guard + recoil springs!
   for (const wm of rig.weaponMounts) {
     const isLeft = wm.side < 0;
     const arm = isLeft ? st.armL : st.armR;
-    const vibX = arm.vib > 0.02 ? (Math.sin(time * 95) * arm.vib * 0.04) : 0;
-    const vibZ = arm.vib > 0.02 ? (Math.cos(time * 110) * arm.vib * 0.03) : 0;
+    const vibX = arm.vib > 0.02 ? (Math.sin(time * 95) * arm.vib * 0.045) : 0;
+    const vibZ = arm.vib > 0.02 ? (Math.cos(time * 110) * arm.vib * 0.035) : 0;
+    const idleSway = Math.sin(time * 2.2 + (isLeft ? 0.6 : 0)) * 0.055 * (1 - moveFactor);
     const walkSwing = airborne
-      ? -0.22
-      : Math.sin(st.phase + (isLeft ? 0 : Math.PI)) * moveFactor * (0.18 + st.runBlend * 0.22);
-    const ramPoseX = st.ramBlend * -0.52;
-    const ramPoseZ = st.ramBlend * wm.side * -0.22;
-    const aimOffset = -(inp.aimPitch ?? 0) * 0.58;
+      ? -0.34 + (isLeft ? 0.1 : -0.1)
+      : Math.sin(st.phase + (isLeft ? 0 : Math.PI)) * moveFactor * (0.42 + st.runBlend * 0.24) + idleSway;
+    const hopBalanceZ = oneLeg ? wm.side * (0.28 + Math.max(0, Math.sin(hopT)) * 0.22) : 0;
+    const ramPoseX = st.ramBlend * -0.58;
+    const ramPoseZ = st.ramBlend * wm.side * -0.24;
+    const aimOffset = -(inp.aimPitch ?? 0) * 0.62;
 
     wm.group.rotation.x = wm.baseRot.x + walkSwing + aimOffset + arm.kickPitch + ramPoseX + vibX;
-    wm.group.rotation.y = wm.baseRot.y + (isLeft ? -arm.swing : arm.swing) * 0.65;
-    wm.group.rotation.z = wm.baseRot.z + ramPoseZ;
+    wm.group.rotation.y = wm.baseRot.y + (isLeft ? -arm.swing : arm.swing) * 0.72;
+    wm.group.rotation.z = wm.baseRot.z + ramPoseZ + hopBalanceZ;
     wm.group.position.z = wm.basePos.z + arm.shoulderZ + vibZ;
 
     if (wm.elbow) {
-      wm.elbow.rotation.x = arm.kickPitch * 0.55 - (st.ramBlend * 0.42);
+      wm.elbow.rotation.x = arm.kickPitch * 0.62 - (st.ramBlend * 0.44) - moveFactor * 0.18 * (0.5 + 0.5 * strideAbs);
     }
     if (wm.barrel) {
-      // Blender barrel local +Z forward -> recoil kicks straight back along -Z!
       wm.barrel.position.z = 0.76 + arm.barrelZ + vibZ;
     }
   }

@@ -332,7 +332,7 @@ export class PracticeSimulation {
     this.player = createActor('local_player', playerName, playerDesign, '#38bdf8', sp.x, sp.y, sp.z, sp.facing);
 
     const dummyTargets: [number, number, string, string][] = [
-      [0, -16, 'TARGET-A (Armor Dummy)', '#e69d1e'],
+      [0, -21, 'TARGET-A (Armor Dummy)', '#e69d1e'],
       [16, 0, 'TARGET-B (Moving)', '#f07148'],
       [-16, 14, 'TARGET-C (Shielded)', '#58d68d']
     ];
@@ -342,7 +342,8 @@ export class PracticeSimulation {
       dDesign.name = label;
       dDesign.primaryColor = '#3a424d';
       dDesign.accentColor = col;
-      const d = createActor(`dummy_${i}`, label, dDesign, col, dx, 0, dz, 0);
+      const spawnY = Math.max(0, sampleSupportHeight(dx, dz, 10, this.arena));
+      const d = createActor(`dummy_${i}`, label, dDesign, col, dx, spawnY, dz, 0);
       d.isDummy = true;
       d.maxHp = i === 0 ? 1200 : 820;
       d.hp = d.maxHp;
@@ -368,7 +369,10 @@ export class PracticeSimulation {
     const fresh = createActor('local_player', this.player.name, this.player.design, this.player.color, sp.x, sp.y, sp.z, sp.facing);
     this.player = fresh;
     this.dummies.forEach((d, i) => {
-      const freshD = createActor(d.id, d.name, d.design, d.color, i === 0 ? 0 : i === 1 ? 16 : -16, 0, i === 0 ? -16 : i === 1 ? 0 : 14, 0);
+      const dx = i === 0 ? 0 : i === 1 ? 16 : -16;
+      const dz = i === 0 ? -21 : i === 1 ? 0 : 14;
+      const spawnY = Math.max(0, sampleSupportHeight(dx, dz, 10, this.arena));
+      const freshD = createActor(d.id, d.name, d.design, d.color, dx, spawnY, dz, 0);
       freshD.isDummy = true;
       freshD.maxHp = i === 0 ? 1200 : 820;
       freshD.hp = freshD.maxHp;
@@ -424,7 +428,10 @@ export class PracticeSimulation {
       if (!d.alive) {
         d.jumpCd += dt;
         if (d.jumpCd > 2.6) {
-          const freshD = createActor(d.id, d.name, d.design, d.color, i === 0 ? 0 : i === 1 ? 16 : -16, 0, i === 0 ? -16 : i === 1 ? 0 : 14, 0);
+          const dx = i === 0 ? 0 : i === 1 ? 16 : -16;
+          const dz = i === 0 ? -21 : i === 1 ? 0 : 14;
+          const spawnY = Math.max(0, sampleSupportHeight(dx, dz, 10, this.arena));
+          const freshD = createActor(d.id, d.name, d.design, d.color, dx, spawnY, dz, 0);
           freshD.isDummy = true;
           freshD.maxHp = i === 0 ? 1200 : 820;
           freshD.hp = freshD.maxHp;
@@ -442,12 +449,27 @@ export class PracticeSimulation {
         d.vz = clamp(d.vz + (targetZ - d.z) * 4.5 * dt, -14, 14);
         d.facing = Math.atan2(d.vx, d.vz);
       }
-      d.x = clamp(d.x + d.vx * dt, -this.arena.radius + 3, this.arena.radius - 3);
-      d.z = clamp(d.z + d.vz * dt, -this.arena.radius + 3, this.arena.radius - 3);
+      // Sub-stepped movement + FULL solid obstacle, ramp-side & rotor collision so knocked-back dummies NEVER clip through walls!
+      const moveStep = Math.hypot(d.vx, d.vz) * dt;
+      const subSteps = Math.max(1, Math.min(4, Math.ceil(moveStep / 0.7)));
+      const subDt = dt / subSteps;
+      for (let s = 0; s < subSteps; s++) {
+        d.x += d.vx * subDt;
+        d.z += d.vz * subDt;
+        resolveSolidWorldCollisions(d, this.arena, this.rotorAngles, 1.65);
+      }
       const supY = sampleSupportHeight(d.x, d.z, d.y, this.arena);
       d.y += d.vy * dt;
       if (d.y > supY || d.vy > 0) d.vy -= 26 * dt;
       if (d.y <= supY) { d.y = supY; d.vy = Math.max(0, d.vy); }
+      const dc = Math.hypot(d.x, d.z);
+      const maxR = this.arena.radius - 1.8;
+      if (dc > maxR) {
+        d.x = (d.x / dc) * maxR;
+        d.z = (d.z / dc) * maxR;
+        d.vx *= -0.2;
+        d.vz *= -0.2;
+      }
       const damp = Math.pow(0.89, dt * 60);
       d.vx *= damp;
       d.vz *= damp;
@@ -691,6 +713,64 @@ function resolveOBBCollision(a: CombatActor, cx: number, cz: number, w: number, 
     if (px < pz) a.vx *= -0.15;
     else a.vz *= -0.15;
   }
+}
+
+/**
+ * Solid ramp-wedge side & back collision: prevents entering UNDER or THROUGH the left/right side walls of a ramp!
+ * Smoothly allows stepping in from the low mouth or stepping down from the top lip.
+ */
+function resolveRampSideCollision(a: CombatActor, arena: ArenaDef, padR: number) {
+  if (!arena.ramps) return;
+  for (const rp of arena.ramps) {
+    const len = Math.hypot(rp.dirX, rp.dirZ) || 1;
+    const ux = rp.dirX / len;
+    const uz = rp.dirZ / len;
+    const rx = -uz;
+    const rz = ux;
+    const dx = a.x - rp.x;
+    const dz = a.z - rp.z;
+    const along = dx * ux + dz * uz;
+    const across = dx * rx + dz * rz;
+    const halfL = rp.length * 0.5 + padR * 0.65;
+    const halfW = rp.width * 0.5 + padR * 0.65;
+    if (Math.abs(along) < halfL && Math.abs(across) < halfW) {
+      const t = clamp((along + rp.length * 0.5) / Math.max(0.01, rp.length), 0, 1);
+      const ry = rp.lowY + (rp.highY - rp.lowY) * t;
+      // Only block when body sits genuinely BELOW the ramp deck (entering sideways/underneath!)
+      if (a.y < ry - 1.15 && a.y + MECH_BALANCE.actorHeight > rp.lowY + 0.15) {
+        const pushSide = halfW - Math.abs(across);
+        const pushBack = halfL - along;
+        if (pushSide <= pushBack) {
+          const sgn = across >= 0 ? 1 : -1;
+          a.x += rx * sgn * pushSide;
+          a.z += rz * sgn * pushSide;
+          const vn = a.vx * rx + a.vz * rz;
+          if (vn * sgn < 0) { a.vx -= rx * vn * 1.15; a.vz -= rz * vn * 1.15; }
+        } else {
+          a.x += ux * pushBack;
+          a.z += uz * pushBack;
+          const vn = a.vx * ux + a.vz * uz;
+          if (vn < 0) { a.vx -= ux * vn * 1.15; a.vz -= uz * vn * 1.15; }
+        }
+      }
+    }
+  }
+}
+
+function resolveSolidWorldCollisions(a: CombatActor, arena: ArenaDef, rotorAngles: Record<string, number>, padR: number) {
+  for (const obs of arena.obstacles) {
+    if (obs.kind === 'rotor') {
+      const ang = rotorAngles[obs.id] ?? 0;
+      resolveOBBCollision(a, obs.x, obs.z, obs.width, obs.depth, 0, obs.height, ang, padR);
+      continue;
+    }
+    const topY = (obs.kind === 'bridge' || obs.kind === 'platform')
+      ? (obs.y ?? obs.height)
+      : (obs.y ?? 0) + obs.height;
+    const botY = topY - obs.height;
+    resolveOBBCollision(a, obs.x, obs.z, obs.width, obs.depth, botY, topY, obs.rotation ?? 0, padR);
+  }
+  resolveRampSideCollision(a, arena, padR);
 }
 
 /**
@@ -966,7 +1046,7 @@ function applyManualControl(
     }
 
     if (isInsideHazard(a.x, a.z, hz)) {
-      if (hz.kind === 'lava' && !a.stats.canFly && a.y < 0.2) {
+      if (hz.kind === 'lava' && !a.stats.canFly && a.y <= (arena.pitFloorY ?? -2.2) + 0.85) {
         a.inLava = true;
         applyDamage(a, hz.intensity * dt, null, '#ff5c28', events, false, { hitX: a.x, hitY: a.y + 0.8, hitZ: a.z });
         a.heat = Math.min(100, a.heat + 14 * dt);
@@ -1058,8 +1138,15 @@ function applyManualControl(
   }
 
   const prevVy = a.vy;
-  a.x += a.vx * dt;
-  a.z += a.vz * dt;
+  // Sub-stepped horizontal integration + solid obstacle/ramp-side/rotor collisions (prevents knockback wall clipping!)
+  const moveStep = Math.hypot(a.vx, a.vz) * dt;
+  const subSteps = Math.max(1, Math.min(4, Math.ceil(moveStep / 0.7)));
+  const subDt = dt / subSteps;
+  for (let s = 0; s < subSteps; s++) {
+    a.x += a.vx * subDt;
+    a.z += a.vz * subDt;
+    resolveSolidWorldCollisions(a, arena, rotorAngles, 1.65);
+  }
   a.y += a.vy * dt;
 
   const supportY = sampleSupportHeight(a.x, a.z, a.y, arena);
@@ -1091,20 +1178,6 @@ function applyManualControl(
   const damp = Math.pow(friction, dt * 60);
   a.vx *= damp;
   a.vz *= damp;
-
-  const padR = 1.65;
-  for (const obs of arena.obstacles) {
-    if (obs.kind === 'rotor') {
-      const ang = rotorAngles[obs.id] ?? 0;
-      resolveOBBCollision(a, obs.x, obs.z, obs.width, obs.depth, 0, obs.height, ang, padR);
-      continue;
-    }
-    const topY = (obs.kind === 'bridge' || obs.kind === 'platform')
-      ? (obs.y ?? obs.height)
-      : (obs.y ?? 0) + obs.height;
-    const botY = topY - obs.height;
-    resolveOBBCollision(a, obs.x, obs.z, obs.width, obs.depth, botY, topY, obs.rotation ?? 0, padR);
-  }
 
   const distC = Math.hypot(a.x, a.z);
   const maxR = arena.radius - 1.5;

@@ -76,11 +76,11 @@ export const ARENAS: ArenaDef[] = [
       { id: 'cb_lp_pit2', x: 13, y: -2.2, z: 10, radius: 3.0, vx: 6, vy: 17, vz: 6, label: 'Lava Escape Pad' }
     ],
     hazards: [
-      // Physical molten lava trough zones (NO circular warning rings!)
-      { id: 'cb_lava_pit_nw', kind: 'lava', shape: 'pit', x: -12, z: -12, width: 12, depth: 12, radius: 6, intensity: 14, label: 'Magma Trench' },
-      { id: 'cb_lava_pit_se', kind: 'lava', shape: 'pit', x: 12, z: 12, width: 12, depth: 12, radius: 6, intensity: 14, label: 'Magma Trench' },
-      { id: 'cb_lava_pit_ne', kind: 'lava', shape: 'pit', x: 12, z: -12, width: 12, depth: 12, radius: 6, intensity: 14, label: 'Magma Trench' },
-      { id: 'cb_lava_pit_sw', kind: 'lava', shape: 'pit', x: -12, z: 12, width: 12, depth: 12, radius: 6, intensity: 14, label: 'Magma Trench' }
+      // Physical molten lava trough zones seated cleanly inside the real open trenches at y=-2.08 (NO overlap with safe y=0 steel deck corners!)
+      { id: 'cb_lava_pit_nw', kind: 'lava', shape: 'pit', x: -22, y: -2.08, z: -9, width: 16, depth: 6, radius: 6, intensity: 14, label: 'Magma Trench' },
+      { id: 'cb_lava_pit_se', kind: 'lava', shape: 'pit', x: 22, y: -2.08, z: 9, width: 16, depth: 6, radius: 6, intensity: 14, label: 'Magma Trench' },
+      { id: 'cb_lava_pit_ne', kind: 'lava', shape: 'pit', x: 22, y: -2.08, z: -9, width: 16, depth: 6, radius: 6, intensity: 14, label: 'Magma Trench' },
+      { id: 'cb_lava_pit_sw', kind: 'lava', shape: 'pit', x: -22, y: -2.08, z: 9, width: 16, depth: 6, radius: 6, intensity: 14, label: 'Magma Trench' }
     ]
   },
 
