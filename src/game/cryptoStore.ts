@@ -219,9 +219,11 @@ export async function saveEncryptedProfile(profile: PlayerProfile): Promise<void
 }
 
 export async function loadEncryptedProfile(): Promise<{ profile: PlayerProfile | null; error?: string }> {
-  const activeId = localStorage.getItem(META_KEY);
-  if (!activeId) return { profile: null };
   try {
+    // Browser storage access can throw in restricted/private contexts. Keep it
+    // inside this guard so startup always resolves to a usable app state.
+    const activeId = localStorage.getItem(META_KEY);
+    if (!activeId) return { profile: null };
     const key = await idbGet<CryptoKey>(STORE_KEYS, activeId);
     const envelope = await idbGet<EncryptedEnvelope>(STORE_PROFILES, activeId);
     if (!key || !envelope) return { profile: null };
@@ -242,7 +244,7 @@ export async function loadEncryptedProfile(): Promise<{ profile: PlayerProfile |
     }
     return { profile };
   } catch {
-    return { profile: null, error: 'Local encrypted profile could not be decrypted (key mismatch or corrupted storage).' };
+    return { profile: null, error: 'Local encrypted profile storage is unavailable or the saved profile is corrupted.' };
   }
 }
 
