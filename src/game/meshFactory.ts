@@ -7,7 +7,11 @@ import type { InstalledPart, RobotDesign } from './types';
 export interface RobotRig {
   root: THREE.Group;
   bodyGroup: THREE.Group;
-  legPivots: { hip: THREE.Group; knee?: THREE.Group; side: number; index: number }[];
+  torsoGroup: THREE.Group;
+  headGroup: THREE.Object3D | null;
+  armR: THREE.Object3D | null;
+  armL: THREE.Object3D | null;
+  legPivots: { hip: THREE.Object3D; knee?: THREE.Object3D; side: number; index: number }[];
   wheels: THREE.Object3D[];
   treadMeshes: THREE.Mesh[];
   wings: THREE.Group[];
@@ -343,7 +347,15 @@ function bindBlenderPart(src: THREE.Object3D, ctx: BuildCtx): THREE.Group {
     if (obj.name.startsWith('spin_')) ctx.radars.push(obj);
     else if (obj.name.startsWith('wheel_')) ctx.wheels.push(obj);
     else if (obj.name.startsWith('wing_')) ctx.wings.push(obj as THREE.Group);
-    else if (obj.name.startsWith('flame_')) {
+    else if (obj.name.startsWith('hip_')) {
+      const side = obj.name.endsWith('_R') ? 1 : -1;
+      const kneeName = side > 0 ? 'knee_R' : 'knee_L';
+      let knee: THREE.Object3D | undefined;
+      obj.traverse((c) => {
+        if (!knee && c !== obj && c.name === kneeName) knee = c;
+      });
+      ctx.legPivots.push({ hip: obj, knee, side, index: side > 0 ? 0 : 1 });
+    } else if (obj.name.startsWith('flame_')) {
       obj.traverse((c) => {
         if (c instanceof THREE.Mesh) ctx.thrusterFlames.push(c);
       });
@@ -548,15 +560,20 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
   };
 
   const chassisDef = getComponent(design.chassisId);
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.set(0, 0.52, 0);
   const chassisMesh = buildComponentMesh(chassisDef.id, ctx);
-  bodyGroup.add(chassisMesh);
-  addCyl(bodyGroup, 0.48, 0.42, 0.24, dark, 0, -0.22, 0, 0, 0, 0, 12);
+  torsoGroup.add(chassisMesh);
+  bodyGroup.add(torsoGroup);
 
   let movementKind = 'bipedal_legs';
-  let baseGroundOffset = 1.48;
-  let hoverAmplitude = 0.03;
+  let baseGroundOffset = 2.59;
+  let hoverAmplitude = 0.04;
   let hasDomeShield = false;
   let hasDirectionalShield = false;
+  let headGroup: THREE.Object3D | null = null;
+  let armR: THREE.Object3D | null = null;
+  let armL: THREE.Object3D | null = null;
   const weaponMounts: RobotRig['weaponMounts'] = [];
   const mountGroups = new Map<string, THREE.Object3D>();
   mountGroups.set('core', chassisMesh);
@@ -565,7 +582,7 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     if (part.slotRole === 'chassis') continue;
     const def = getComponent(part.componentId);
     const mount = chassisDef.mountPoints?.find((m) => m.id === part.mountId);
-    const basePos = mount?.position ?? [0, 0.2, 0];
+    const basePos = mount?.position ?? [0, 1.0, 0];
 
     const slotGroup = new THREE.Group();
     slotGroup.position.set(
@@ -578,25 +595,32 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
 
     if (def.category === 'movement') {
       movementKind = def.id;
+      slotGroup.position.set(part.offset?.[0] ?? 0, part.offset?.[1] ?? 0, part.offset?.[2] ?? 0);
       const mm = buildComponentMesh(def.id, ctx);
       slotGroup.add(mm);
       bodyGroup.add(slotGroup);
 
-      if (def.id === 'bipedal_legs' || def.id === 'jump_jets' || def.id === 'magnetic_walkers' || def.id === 'strider_hex_legs') baseGroundOffset = 1.66;
-      else if (def.id === 'quadruped_legs') baseGroundOffset = 1.15;
-      else if (def.id === 'racing_wheels' || def.id === 'omni_wheels' || def.id === 'apex_drive_wheels') baseGroundOffset = 0.96;
-      else if (def.id === 'tank_treads' || def.id === 'amphibious_propulsors' || def.id === 'colossus_heavy_treads') baseGroundOffset = 0.88;
-      else if (def.id === 'hover_skirt' || def.id === 'nimbus_vectored_hover') { baseGroundOffset = 1.18; hoverAmplitude = 0.12; }
-      else if (def.id === 'anti_gravity_lift' || def.id === 'mechanical_wings' || def.id === 'vectored_thrusters' || def.id === 'valkyrie_wing_thrusters') {
-        baseGroundOffset = 1.68;
-        hoverAmplitude = 0.16;
+      if (def.id === 'hover_skirt' || def.id === 'anti_gravity_lift' || def.id === 'nimbus_vectored_hover') {
+        baseGroundOffset = 2.74;
+        hoverAmplitude = 0.14;
+      } else if (def.id === 'mechanical_wings' || def.id === 'vectored_thrusters' || def.id === 'valkyrie_wing_thrusters' || def.id === 'skyburner_jetpack') {
+        baseGroundOffset = 2.59;
+        hoverAmplitude = 0.08;
+      } else if (def.id === 'tank_treads' || def.id === 'colossus_heavy_treads') {
+        baseGroundOffset = 2.68;
+      } else if (def.id === 'racing_wheels' || def.id === 'omni_wheels' || def.id === 'apex_drive_wheels') {
+        baseGroundOffset = 2.68;
+      } else if (def.id === 'magnetic_walkers') {
+        baseGroundOffset = 2.62;
+      } else {
+        baseGroundOffset = 2.59;
       }
       continue;
     }
 
     if (def.category === 'enhancement') {
       const pm = buildComponentMesh(def.id, ctx);
-      pm.scale.setScalar(0.8);
+      pm.scale.setScalar(0.88);
       slotGroup.add(pm);
       bodyGroup.add(slotGroup);
       continue;
@@ -607,7 +631,12 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
 
     const pm = buildComponentMesh(def.id, ctx);
     if (part.slotRole === 'secondary') {
-      pm.scale.x = part.mirror ? -1 : 1;
+      pm.scale.x = part.mirror ? 1 : -1;
+      armL = slotGroup;
+    } else if (part.slotRole === 'primary') {
+      armR = slotGroup;
+    } else if (def.category === 'sensor' && part.slotRole === 'sensor') {
+      headGroup = slotGroup;
     }
     slotGroup.add(pm);
     bodyGroup.add(slotGroup);
@@ -617,7 +646,7 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
         part,
         group: slotGroup,
         recoil: 0,
-        muzzle: new THREE.Vector3(basePos[0], basePos[1], basePos[2] + 1.25)
+        muzzle: new THREE.Vector3(basePos[0], basePos[1] - 0.78, basePos[2] + 1.55)
       });
     }
 
@@ -631,11 +660,11 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     }
   }
 
-  // Sleek translucent energy dome barrier (ONLY visible when shield is active in combat — zero idle clutter!)
+  // Sleek translucent energy dome barrier sized for ~4.9m tall humanoid mech (ONLY visible when shield active!)
   let shieldDome: THREE.Mesh | null = null;
   if (hasDomeShield) {
     shieldDome = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(2.38, 2),
+      new THREE.IcosahedronGeometry(3.25, 2),
       new THREE.MeshBasicMaterial({
         color: '#46d6ff',
         transparent: true,
@@ -645,14 +674,14 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
       })
     );
     shieldDome.visible = false;
-    shieldDome.position.set(0, 0.2, 0);
+    shieldDome.position.set(0, 0.25, 0);
     bodyGroup.add(shieldDome);
   }
 
   let directionalShield: THREE.Mesh | null = null;
   if (hasDirectionalShield) {
     directionalShield = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.15, 2.15, 2.0, 16, 1, true, -0.7, 1.4),
+      new THREE.CylinderGeometry(2.65, 2.65, 4.0, 16, 1, true, -0.75, 1.5),
       new THREE.MeshBasicMaterial({
         color: '#52d6ff',
         transparent: true,
@@ -671,6 +700,10 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
   return {
     root,
     bodyGroup,
+    torsoGroup,
+    headGroup,
+    armR,
+    armL,
     legPivots: ctx.legPivots,
     wheels: ctx.wheels,
     treadMeshes: ctx.treadMeshes,
@@ -692,27 +725,44 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
 }
 
 export function animateRobotRig(rig: RobotRig, time: number, speed = 0, airborne = false, shieldAlpha = 0) {
-  const moveFactor = Math.min(1, speed / 12);
-  const bob = Math.sin(time * (airborne ? 2.4 : 1.9)) * rig.hoverAmplitude + (airborne ? 0.25 : 0);
+  const moveFactor = Math.min(1, speed / 14);
+  const stridePhase = time * (2.6 + moveFactor * 6.8);
+  const bob = airborne
+    ? Math.sin(time * 3.1) * rig.hoverAmplitude + 0.22
+    : Math.sin(time * 1.9) * rig.hoverAmplitude * 0.5 + Math.abs(Math.sin(stridePhase)) * moveFactor * 0.14;
   rig.bodyGroup.position.y = rig.baseGroundOffset + bob;
-  rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, moveFactor * 0.09, 0.12);
+  rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, moveFactor * (airborne ? 0.16 : 0.08), 0.12);
 
+  // Subtle torso breathing/counter-twist during stride
+  rig.torsoGroup.rotation.y = Math.sin(stridePhase) * moveFactor * 0.06;
+
+  // Mechanical articulated head scanning
+  if (rig.headGroup) {
+    rig.headGroup.rotation.y = Math.sin(time * 0.9) * (moveFactor < 0.1 ? 0.18 : 0.05) - rig.torsoGroup.rotation.y * 0.5;
+  }
+
+  // Articulated humanoid weapon arms counter-swinging during walk & lifting when airborne
+  if (rig.armR) {
+    const targetX = airborne ? -0.18 : -Math.sin(stridePhase) * moveFactor * 0.24 + Math.sin(time * 1.8) * 0.025;
+    rig.armR.rotation.x = THREE.MathUtils.lerp(rig.armR.rotation.x, targetX, 0.16);
+  }
+  if (rig.armL) {
+    const targetX = airborne ? -0.14 : Math.sin(stridePhase) * moveFactor * 0.24 + Math.cos(time * 1.8) * 0.025;
+    rig.armL.rotation.x = THREE.MathUtils.lerp(rig.armL.rotation.x, targetX, 0.16);
+  }
+
+  // Tall articulated hip + knee mechanical walking gait (Blender hip_R/L & knee_R/L!)
   for (const leg of rig.legPivots) {
-    if (rig.movementKind === 'quadruped_legs') {
-      const phase = time * (4.2 + moveFactor * 7) + leg.index * (Math.PI * 0.5);
-      const swing = Math.sin(phase) * (0.04 + moveFactor * 0.36);
-      leg.hip.rotation.x = swing;
-      if (leg.knee) leg.knee.rotation.x = -Math.abs(Math.cos(phase)) * (0.04 + moveFactor * 0.28);
-    } else {
-      const phase = time * (3.2 + moveFactor * 8) + (leg.side > 0 ? 0 : Math.PI);
-      const swing = Math.sin(phase) * (0.03 + moveFactor * 0.42);
-      leg.hip.rotation.x = airborne ? 0.35 : swing;
-      if (leg.knee) leg.knee.rotation.x = airborne ? 0.5 : Math.max(0, -Math.cos(phase) * moveFactor * 0.48);
+    const phase = stridePhase + (leg.side > 0 ? 0 : Math.PI);
+    const swing = Math.sin(phase) * (0.02 + moveFactor * 0.44);
+    leg.hip.rotation.x = airborne ? (leg.side > 0 ? 0.28 : 0.18) : swing;
+    if (leg.knee) {
+      leg.knee.rotation.x = airborne ? 0.36 : Math.max(0, -Math.cos(phase) * moveFactor * 0.52);
     }
   }
 
   for (const w of rig.wheels) {
-    w.rotation.x += (0.008 + moveFactor * 0.26);
+    w.rotation.x += (0.008 + moveFactor * 0.28);
   }
 
   for (const tm of rig.treadMeshes) {
@@ -722,7 +772,7 @@ export function animateRobotRig(rig: RobotRig, time: number, speed = 0, airborne
 
   rig.wings.forEach((wing, i) => {
     const side = i === 0 ? -1 : 1;
-    wing.rotation.z = side * (0.03 + Math.sin(time * 2.1) * 0.04 + (airborne ? 0.12 : 0));
+    wing.rotation.z = side * (0.03 + Math.sin(time * 2.1) * 0.04 + (airborne ? 0.14 : 0));
   });
 
   for (const r of rig.radars) {
@@ -730,7 +780,7 @@ export function animateRobotRig(rig: RobotRig, time: number, speed = 0, airborne
   }
 
   for (const fl of rig.thrusterFlames) {
-    const sc = 0.85 + Math.sin(time * 22 + fl.id) * 0.16 + moveFactor * 0.48;
+    const sc = 0.8 + Math.sin(time * 24 + fl.id) * 0.2 + moveFactor * 0.65 + (airborne ? 0.55 : 0);
     fl.scale.set(1, sc, 1);
   }
 

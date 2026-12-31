@@ -16,14 +16,14 @@ function t(
 
 const STANDARD_MOUNTS = (overrides?: Partial<Record<string, MountPoint>>): MountPoint[] => {
   const base: MountPoint[] = [
-    { id: 'movement', label: 'Movement Bay', accepts: ['movement'], position: [0, -0.28, 0], size: 'heavy', offsetLimit: [0.25, 0.2, 0.25] },
-    { id: 'primary', label: 'Primary Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.78, 0.16, 0.12], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
-    { id: 'secondary', label: 'Secondary Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.78, 0.16, 0.12], size: 'medium', offsetLimit: [0.45, 0.45, 0.55] },
-    { id: 'defence', label: 'Defence Mount', accepts: ['defence', 'universal'], position: [0, 0.14, 0.68], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] },
-    { id: 'sensor', label: 'Sensor Mast', accepts: ['sensor', 'universal'], position: [0, 0.68, 0.08], size: 'light', offsetLimit: [0.3, 0.3, 0.35] },
-    { id: 'utility', label: 'Utility Bay', accepts: ['utility', 'universal'], position: [0, 0.12, -0.68], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
-    { id: 'special', label: 'Special Core Slot', accepts: ['special', 'universal'], position: [0, 0.44, -0.52], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
-    { id: 'enhancement', label: 'Enhancement Bay', accepts: ['enhancement'], position: [0, 0.38, -0.18], size: 'light', offsetLimit: [0.15, 0.15, 0.15] }
+    { id: 'movement', label: 'Legs & Propulsion', accepts: ['movement'], position: [0, 0, 0], size: 'heavy', offsetLimit: [0.25, 0.2, 0.25] },
+    { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [0.99, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+    { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-0.99, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.45, 0.55] },
+    { id: 'defence', label: 'Chest / Shield Mount', accepts: ['defence', 'universal'], position: [0, 1.06, 0.62], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] },
+    { id: 'sensor', label: 'Head / Sensor Visor', accepts: ['sensor', 'universal'], position: [0, 1.66, 0.02], size: 'light', offsetLimit: [0.25, 0.25, 0.25] },
+    { id: 'utility', label: 'Back Utility Pack', accepts: ['utility', 'universal'], position: [0, 0.88, -0.78], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
+    { id: 'special', label: 'Dorsal Core Slot', accepts: ['special', 'universal'], position: [0, 1.34, -0.74], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
+    { id: 'enhancement', label: 'Spine Core Module', accepts: ['enhancement'], position: [0, 1.12, -0.40], size: 'light', offsetLimit: [0.15, 0.15, 0.15] }
   ];
   return base.map((m) => (overrides && overrides[m.id] ? { ...m, ...overrides[m.id] } : m));
 };
@@ -61,8 +61,9 @@ export const EXTRA_COMPONENTS: ComponentDef[] = [
     colorAccent: '#38e8ff',
     statModifiers: { turnMult: 0.08, accelMult: 0.06 },
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Primary Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.70, 0.14, 0.16], size: 'medium', offsetLimit: [0.35, 0.35, 0.45] },
-      secondary: { id: 'secondary', label: 'Secondary Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.70, 0.14, 0.16], size: 'medium', offsetLimit: [0.35, 0.35, 0.45] }
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [0.73, 1.24, 0], size: 'medium', offsetLimit: [0.35, 0.35, 0.45] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-0.73, 1.24, 0], size: 'medium', offsetLimit: [0.35, 0.35, 0.45] },
+      defence: { id: 'defence', label: 'Chest / Shield Mount', accepts: ['defence', 'universal'], position: [0, 1.06, 0.52], size: 'medium', offsetLimit: [0.25, 0.25, 0.25] }
     }),
     tuningSpecs: [
       t('structural_balance', 'Airframe Balance', 0, 100, 1, 65, 'Shifts mass bias for quicker strafe snaps.', '%'),
@@ -94,8 +95,9 @@ export const EXTRA_COMPONENTS: ComponentDef[] = [
     colorAccent: '#ff962e',
     statModifiers: { damageResistAdd: 0.04, stabilityAdd: 8 },
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Primary Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.98, 0.22, 0.14], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
-      secondary: { id: 'secondary', label: 'Secondary Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.98, 0.22, 0.14], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] }
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [1.23, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-1.23, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
+      defence: { id: 'defence', label: 'Chest / Shield Mount', accepts: ['defence', 'universal'], position: [0, 1.06, 0.74], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
     }),
     tuningSpecs: [
       t('armour_allocation', 'Cage Reinforcement', 0, 100, 1, 60, 'Strengthens welded outer armor cage.', '%', 'Slightly lowers speed.'),
@@ -127,7 +129,9 @@ export const EXTRA_COMPONENTS: ComponentDef[] = [
     colorAccent: '#2ee8d4',
     statModifiers: { damageResistAdd: 0.05, coolingAdd: 6 },
     mountPoints: STANDARD_MOUNTS({
-      defence: { id: 'defence', label: 'Bow Shield Mount', accepts: ['defence', 'universal'], position: [0, 0.12, 0.78], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [1.08, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-1.08, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
+      defence: { id: 'defence', label: 'Bow Chest Shield', accepts: ['defence', 'universal'], position: [0, 1.06, 0.80], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
     }),
     tuningSpecs: [
       t('armour_distribution', 'Hull Pressure Trim', 0, 100, 1, 58, 'Optimizes sealed hull integrity.', '%'),
@@ -159,8 +163,8 @@ export const EXTRA_COMPONENTS: ComponentDef[] = [
     colorAccent: '#6bc6ff',
     statModifiers: { airHandlingMult: 0.16, speedMult: 0.05 },
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Boom Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.96, 0.08, 0.12], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] },
-      secondary: { id: 'secondary', label: 'Boom Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.96, 0.08, 0.12], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] }
+      primary: { id: 'primary', label: 'Right Arm / Boom (R)', accepts: ['weapon', 'universal'], position: [0.91, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] },
+      secondary: { id: 'secondary', label: 'Left Arm / Boom (L)', accepts: ['weapon', 'universal'], position: [-0.91, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] }
     }),
     tuningSpecs: [
       t('flight_stability', 'Canard Trim', 0, 100, 1, 70, 'Balances pitch damping during sharp banks.', '%'),
@@ -192,8 +196,8 @@ export const EXTRA_COMPONENTS: ComponentDef[] = [
     colorAccent: '#f5c842',
     statModifiers: { energyRegenMult: 0.10, abilityCooldownMult: -0.06 },
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Rail Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.92, 0.18, 0.14], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
-      secondary: { id: 'secondary', label: 'Rail Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.92, 0.18, 0.14], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] }
+      primary: { id: 'primary', label: 'Right Rail Arm (R)', accepts: ['weapon', 'universal'], position: [1.07, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+      secondary: { id: 'secondary', label: 'Left Rail Arm (L)', accepts: ['weapon', 'universal'], position: [-1.07, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] }
     }),
     tuningSpecs: [
       t('core_energy', 'Bus Distribution', 0, 100, 1, 60, 'Prioritizes weapon vs ability rails.', '%'),
@@ -1234,6 +1238,39 @@ export const EXTRA_COMPONENTS: ComponentDef[] = [
     statModifiers: { radarRangeAdd: 24, spreadMult: -0.14, aimAssist: 0.12, abilityCooldownMult: -0.08 },
     tuningSpecs: [
       t('gain', 'Fusion Sync', 0, 100, 1, 66, 'Tunes multi-sensor alignment speed.', '%')
+    ]
+  },
+  // Dedicated back-mounted Jetpack movement module for vertical traversal
+  {
+    id: 'skyburner_jetpack',
+    index: 121,
+    name: 'Skyburner Jump Jetpack',
+    category: 'movement',
+    typeLabel: 'Back-Mounted Vertical Jetpack',
+    rarity: 'uncommon',
+    description: 'Twin-nozzle armored humanoid thruster backpack paired with shock-braced sprint legs for controlled jumps, air bursts, and vertical arena traversal.',
+    pros: ['Controlled vertical jet lift', 'Strong burst speed on jumps', 'Maintains agile humanoid leg profile'],
+    cons: ['Moderate fuel/energy draw when hovering', 'Slightly lighter leg armor'],
+    weight: 21,
+    durability: 175,
+    energyCost: 13,
+    heatGeneration: 6,
+    speed: 17.8,
+    acceleration: 29,
+    turning: 4.3,
+    stability: 70,
+    jumpPower: 14.5,
+    flightLift: 74,
+    terrainBonus: 'air',
+    price: 420,
+    starter: true,
+    compatibleMounts: ['movement'],
+    capabilities: ['legged', 'flight', 'hover'],
+    size: 'medium',
+    colorAccent: '#ff962e',
+    tuningSpecs: [
+      t('thrust_output', 'Nozzle Lift', 0, 100, 1, 65, 'Boosts vertical climb velocity.', '%', 'Consumes energy faster.'),
+      t('turning_response', 'Thruster Vectoring', 0, 100, 1, 60, 'Sharpens mid-air directional steering.', '%')
     ]
   }
 ];

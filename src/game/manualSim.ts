@@ -75,6 +75,7 @@ export interface CombatActor {
   spawnProtect: number;
   stunTimer: number;
   slowTimer: number;
+  freezeBuild: number;
   empTimer: number;
   stealthTimer: number;
   overdriveTimer: number;
@@ -82,6 +83,8 @@ export interface CombatActor {
   stabilizerTimer: number;
   anchorTimer: number;
   radarScanTimer: number;
+  launchCd: number;
+  inLava: boolean;
   boostActive: boolean;
   primaryWeapon: { part: InstalledPart; def: ComponentDef } | null;
   secondaryWeapon: { part: InstalledPart; def: ComponentDef } | null;
@@ -233,7 +236,7 @@ export class PracticeSimulation {
 
     // Update player with direct manual input
     updateActorTimers(this.player, dt);
-    applyManualControl(this.player, input, this.arena, this.hazardStates, dt, this.events, this.projectiles, this.fields, () => this.nextId++);
+    applyManualControl(this.player, input, this.arena, this.hazardStates, dt, this.events, this.projectiles, this.fields, () => this.nextId++, this.rotorAngles);
 
     // Update target dummies (NO attacking AI — strictly targets for testing weapons/aim/damage)
     for (let i = 0; i < this.dummies.length; i++) {
@@ -329,6 +332,7 @@ export function createActor(
     spawnProtect: 2.5,
     stunTimer: 0,
     slowTimer: 0,
+    freezeBuild: 0,
     empTimer: 0,
     stealthTimer: 0,
     overdriveTimer: 0,
@@ -336,6 +340,8 @@ export function createActor(
     stabilizerTimer: 0,
     anchorTimer: 0,
     radarScanTimer: 0,
+    launchCd: 0,
+    inLava: false,
     boostActive: false,
     primaryWeapon,
     secondaryWeapon,
@@ -360,6 +366,7 @@ function updateActorTimers(a: CombatActor, dt: number) {
   a.spawnProtect = Math.max(0, a.spawnProtect - dt);
   a.stunTimer = Math.max(0, a.stunTimer - dt);
   a.slowTimer = Math.max(0, a.slowTimer - dt);
+  a.freezeBuild = Math.max(0, a.freezeBuild - dt * 0.25);
   a.empTimer = Math.max(0, a.empTimer - dt);
   a.stealthTimer = Math.max(0, a.stealthTimer - dt);
   a.overdriveTimer = Math.max(0, a.overdriveTimer - dt);
@@ -368,6 +375,8 @@ function updateActorTimers(a: CombatActor, dt: number) {
   a.anchorTimer = Math.max(0, a.anchorTimer - dt);
   a.radarScanTimer = Math.max(0, a.radarScanTimer - dt);
   a.jumpCd = Math.max(0, a.jumpCd - dt);
+  a.launchCd = Math.max(0, a.launchCd - dt);
+  a.inLava = false;
   const cdRate = a.overdriveTimer > 0 ? 1.45 : a.empTimer > 0 ? 0.45 : 1;
   a.primaryCd = Math.max(0, a.primaryCd - dt * cdRate);
   a.secondaryCd = Math.max(0, a.secondaryCd - dt * cdRate);
@@ -384,6 +393,95 @@ function updateActorTimers(a: CombatActor, dt: number) {
   if (a.overheated && a.heat < 30) a.overheated = false;
 }
 
+function isInsideHazard(x: number, z: number, hz: ArenaDef['hazards'][number]): boolean {
+  if (hz.width && hz.depth) {
+    return Math.abs(x - hz.x) <= hz.width * 0.5 && Math.abs(z - hz.z) <= hz.depth * 0.5;
+  }
+  return Math.hypot(x - hz.x, z - hz.z) < hz.radius;
+}
+
+/**
+ * Computes walkable ground elevation under (x, z, actorY) across decks, bridges, pillars,
+ * and smooth climbable ramps! Fixes missing bridge/platform collision completely!
+ */
+function sampleSupportHeight(x: number, z: number, curY: number, arena: ArenaDef): number {
+  let best = arena.pitFloorY !== undefined ? arena.pitFloorY : 0;
+  const stepTolerance = 1.15; // allows stepping up onto ramps & small lips smoothly
+
+  // Ramps
+  if (arena.ramps) {
+    for (const rp of arena.ramps) {
+      const len = Math.hypot(rp.dirX, rp.dirZ) || 1;
+      const ux = rp.dirX / len;
+      const uz = rp.dirZ / len;
+      const rx = -uz;
+      const rz = ux;
+      const dx = x - rp.x;
+      const dz = z - rp.z;
+      const along = dx * ux + dz * uz;
+      const across = dx * rx + dz * rz;
+      if (Math.abs(along) <= rp.length * 0.5 + 0.45 && Math.abs(across) <= rp.width * 0.5 + 0.45) {
+        const t = clamp((along + rp.length * 0.5) / Math.max(0.01, rp.length), 0, 1);
+        const ry = rp.lowY + (rp.highY - rp.lowY) * t;
+        if (ry <= curY + stepTolerance && ry > best) best = ry;
+      }
+    }
+  }
+
+  // Walkable platforms, bridges, crates, walls, pillars (OBB rotation-aware!)
+  for (const obs of arena.obstacles) {
+    if (obs.kind === 'rotor') continue;
+    if (obs.walkable === false) continue;
+    const topY = (obs.kind === 'bridge' || obs.kind === 'platform')
+      ? (obs.y ?? obs.height)
+      : (obs.y ?? 0) + obs.height;
+    if (topY > curY + stepTolerance) continue;
+
+    const rot = obs.rotation ?? 0;
+    const cos = Math.cos(-rot);
+    const sin = Math.sin(-rot);
+    const dx = x - obs.x;
+    const dz = z - obs.z;
+    const lx = dx * cos - dz * sin;
+    const lz = dx * sin + dz * cos;
+    if (Math.abs(lx) <= obs.width * 0.5 + 0.85 && Math.abs(lz) <= obs.depth * 0.5 + 0.85) {
+      if (topY > best) best = topY;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Exact rotation-aware 2D OBB side collision resolution (solid walls, pillars, crates, AND rotating rotors!)
+ */
+function resolveOBBCollision(a: CombatActor, cx: number, cz: number, w: number, d: number, botY: number, topY: number, rot: number, padR: number) {
+  if (a.y + 4.4 <= botY || a.y >= topY - 0.55) return;
+  const cos = Math.cos(-rot);
+  const sin = Math.sin(-rot);
+  const dx = a.x - cx;
+  const dz = a.z - cz;
+  const lx = dx * cos - dz * sin;
+  const lz = dx * sin + dz * cos;
+  const hx = w * 0.5 + padR;
+  const hz = d * 0.5 + padR;
+  if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
+    const px = hx - Math.abs(lx);
+    const pz = hz - Math.abs(lz);
+    let nxL = 0;
+    let nzL = 0;
+    if (px < pz) nxL = lx >= 0 ? px : -px;
+    else nzL = lz >= 0 ? pz : -pz;
+    // Rotate correction back to world space
+    const wc = Math.cos(rot);
+    const ws = Math.sin(rot);
+    a.x += nxL * wc - nzL * ws;
+    a.z += nxL * ws + nzL * wc;
+    if (px < pz) a.vx *= -0.15;
+    else a.vz *= -0.15;
+  }
+}
+
 function applyManualControl(
   a: CombatActor,
   input: PlayerInputState,
@@ -393,7 +491,8 @@ function applyManualControl(
   events: CombatEvent[],
   projectiles: CombatProjectile[],
   fields: CombatField[],
-  nextId: () => number
+  nextId: () => number,
+  rotorAngles: Record<string, number>
 ) {
   if (!a.alive) return;
 
@@ -422,46 +521,72 @@ function applyManualControl(
     if (a.heat >= 100) a.overheated = true;
   }
 
-  // Arena hazard interactions
+  // Physical environmental hazard interactions (NO generic circular ground markers!)
   let terrainMult = 1.0;
+
+  // Cinder Basin REAL lava floor below platforms: damages & allows jumping/boosting/launching back out!
+  if (arena.hasLavaFloor && arena.pitFloorY !== undefined && a.y <= arena.pitFloorY + 0.55 && !a.stats.canFly) {
+    a.inLava = true;
+    applyDamage(a, 15 * dt, null, '#ff5c28', events);
+    a.heat = Math.min(100, a.heat + 16 * dt);
+    terrainMult *= 0.82;
+  }
+
   for (const hz of arena.hazards) {
     const active = (hazardStates[hz.id]?.phase ?? 'idle') === 'active';
     if (!active) continue;
 
     if (hz.kind === 'conveyor') {
-      const hw = (hz.width ?? 4.2) / 2;
-      const hd = (hz.depth ?? 20) / 2;
-      if (Math.abs(a.x - hz.x) < hw && Math.abs(a.z - hz.z) < hd && a.y < 0.8 && a.anchorTimer <= 0) {
-        a.vx += (hz.dirX ?? 0) * hz.intensity * dt * 2.5;
-        a.vz += (hz.dirZ ?? 0) * hz.intensity * dt * 2.5;
+      if (isInsideHazard(a.x, a.z, hz) && a.y < 1.0 && a.anchorTimer <= 0) {
+        a.vx += (hz.dirX ?? 0) * hz.intensity * dt * 2.7;
+        a.vz += (hz.dirZ ?? 0) * hz.intensity * dt * 2.7;
       }
       continue;
     }
 
-    const d = Math.hypot(a.x - hz.x, a.z - hz.z);
-    if (d < hz.radius) {
-      if (hz.kind === 'lava' && !a.stats.canFly) {
+    if (isInsideHazard(a.x, a.z, hz)) {
+      if (hz.kind === 'lava' && !a.stats.canFly && a.y < 0.2) {
+        a.inLava = true;
         applyDamage(a, hz.intensity * dt, null, '#ff5c28', events);
         a.heat = Math.min(100, a.heat + 14 * dt);
       } else if (hz.kind === 'cryo') {
-        a.slowTimer = Math.max(a.slowTimer, 0.5);
-        a.heat = Math.max(0, a.heat - 24 * dt);
-      } else if ((hz.kind === 'electric' || hz.kind === 'surge') && !a.stats.canFly) {
-        applyDamage(a, hz.intensity * dt, null, '#38bdf8', events);
-        a.shield = Math.max(0, a.shield - 14 * dt);
+        a.freezeBuild = Math.min(1, a.freezeBuild + dt * 0.65);
+        a.slowTimer = Math.max(a.slowTimer, 0.45 + a.freezeBuild * 0.5);
+        a.heat = Math.max(0, a.heat - 28 * dt);
+      } else if ((hz.kind === 'electric' || hz.kind === 'surge') && !a.stats.canFly && a.y < 0.8) {
+        applyDamage(a, hz.intensity * dt, null, '#38e8ff', events);
+        a.shield = Math.max(0, a.shield - 16 * dt);
         a.empTimer = Math.max(a.empTimer, 0.4);
-      } else if (hz.kind === 'steam') {
+      } else if (hz.kind === 'steam' && a.y < 3.5) {
         applyDamage(a, hz.intensity * dt, null, '#d8edf5', events);
-        a.vy = Math.max(a.vy, 6.5);
-      } else if (hz.kind === 'crusher' && !a.stats.canFly) {
-        applyDamage(a, hz.intensity * dt, null, '#d94c4c', events);
-      } else if (hz.kind === 'water' && !a.stats.canFly) {
+        a.vy = Math.max(a.vy, 7.8);
+      } else if ((hz.kind === 'crusher' || hz.kind === 'scrap_drop') && !a.stats.canFly && a.y < 3.2) {
+        applyDamage(a, hz.intensity * dt, null, '#f5a623', events);
+      } else if (hz.kind === 'water' && !a.stats.canFly && a.y < 0.9) {
         if (a.stats.isAmphibious) terrainMult = 1.24;
         else if (!a.stats.canHover) terrainMult = 0.72;
       } else if ((hz.kind === 'wind' || hz.kind === 'current') && a.anchorTimer <= 0) {
         const push = a.stats.hasMagnetic ? 0.2 : 1.0;
         a.vx += (hz.dirX ?? 1) * hz.intensity * push * dt;
         a.vz += (hz.dirZ ?? 0) * hz.intensity * push * dt;
+      } else if (hz.kind === 'thin_ice' && !a.stats.canFly && a.y < 0.5) {
+        terrainMult *= 0.86;
+        applyDamage(a, hz.intensity * dt, null, '#7ce8ff', events);
+      }
+    }
+  }
+
+  // Launch pads! (Work for ALL robots including non-jetpack builds!)
+  if (arena.launchPads && a.launchCd <= 0) {
+    for (const lp of arena.launchPads) {
+      if (Math.hypot(a.x - lp.x, a.z - lp.z) <= lp.radius + 0.5 && Math.abs(a.y - lp.y) < 1.25) {
+        a.vx = lp.vx;
+        a.vy = lp.vy;
+        a.vz = lp.vz;
+        a.launchCd = lp.cooldown ?? 0.9;
+        events.push({ kind: 'shockwave', x: lp.x, y: lp.y + 0.3, z: lp.z, color: '#38e8ff', radius: 4.5 });
+        events.push({ kind: 'special', x: lp.x, y: lp.y + 1.2, z: lp.z, color: '#38e8ff', text: lp.label ?? 'LAUNCH!' });
+        break;
       }
     }
   }
@@ -469,9 +594,10 @@ function applyManualControl(
   if (arena.surfaceType === 'ice' && (a.stats.canHover || a.stats.canFly || a.stats.hasMagnetic)) terrainMult *= 1.08;
   if (a.stunTimer > 0) terrainMult *= 0.1;
 
-  const mult = terrainMult * (a.slowTimer > 0 ? 0.58 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.48 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
+  const freezeMult = 1 - a.freezeBuild * 0.36;
+  const mult = terrainMult * freezeMult * (a.slowTimer > 0 ? 0.66 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.48 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
   const maxSpd = a.stats.movementSpeed * mult;
-  const accel = a.stats.acceleration * (a.y > 0.3 ? 0.65 * a.stats.modifiers.airHandlingMult : 1) * mult;
+  const accel = a.stats.acceleration * (a.y > 0.3 ? 0.68 * a.stats.modifiers.airHandlingMult : 1) * mult;
 
   a.vx += wishX * accel * dt;
   a.vz += wishZ * accel * dt;
@@ -481,16 +607,18 @@ function applyManualControl(
     a.vz = (a.vz / curSpd) * maxSpd;
   }
 
-  // Jump / Flight vertical lift (Space)
+  const supportBefore = sampleSupportHeight(a.x, a.z, a.y, arena);
+
+  // Jump / Jetpack vertical lift (Space)
   if (input.jump && a.anchorTimer <= 0) {
     if (a.stats.canFly) {
       if (a.energy > 3) {
-        a.vy += 20 * dt;
-        a.energy = Math.max(0, a.energy - 9 * dt);
+        a.vy = Math.min(14, a.vy + 26 * dt);
+        a.energy = Math.max(0, a.energy - 10 * dt);
       }
-    } else if (a.y <= 0.08 && a.jumpCd <= 0) {
-      a.vy = Math.max(8.5, a.stats.jumpPower * 1.1);
-      a.jumpCd = 0.65;
+    } else if (a.y <= supportBefore + 0.22 && a.jumpCd <= 0) {
+      a.vy = Math.max(10.2, a.stats.jumpPower * 1.15);
+      a.jumpCd = 0.55;
     }
   }
 
@@ -498,14 +626,16 @@ function applyManualControl(
   a.z += a.vz * dt;
   a.y += a.vy * dt;
 
-  // Vertical physics
+  // Walkable elevation / bridge / ramp landing physics!
+  const supportY = sampleSupportHeight(a.x, a.z, a.y, arena);
   if (a.stats.canFly) {
-    a.vy -= 5.2 * dt;
-    a.vy *= Math.pow(0.3, dt);
-    a.y = clamp(a.y, 1.4, 7.2);
+    a.vy -= 8.0 * dt;
+    a.vy *= Math.pow(0.32, dt);
+    if (a.y < supportY) { a.y = supportY; a.vy = Math.max(0, a.vy); }
+    a.y = Math.min(a.y, supportY + 11.5);
   } else {
-    if (a.y > 0 || a.vy > 0) a.vy -= 26 * dt;
-    if (a.y < 0) { a.y = 0; a.vy = 0; }
+    if (a.y > supportY || a.vy > 0) a.vy -= 26 * dt;
+    if (a.y <= supportY) { a.y = supportY; a.vy = Math.max(0, a.vy); }
   }
 
   // Surface friction / drift
@@ -516,30 +646,24 @@ function applyManualControl(
   a.vx *= damp;
   a.vz *= damp;
 
-  // Obstacle collision
-  const r = 1.5;
+  // Exact rotation-aware OBB collision for ALL solid obstacles + rotating rotors!
+  const padR = 1.65;
   for (const obs of arena.obstacles) {
-    if (obs.kind === 'rotor') continue; // handled visually in arena
-    if (obs.kind === 'bridge' || obs.kind === 'platform') continue;
-    if (a.y > obs.height - 0.5) continue;
-    const hx = obs.width / 2 + r;
-    const hz = obs.depth / 2 + r;
-    const dx = a.x - obs.x;
-    const dz = a.z - obs.z;
-    if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
-      if (hx - Math.abs(dx) < hz - Math.abs(dz)) {
-        a.x += dx > 0 ? hx - Math.abs(dx) : -(hx - Math.abs(dx));
-        a.vx *= -0.15;
-      } else {
-        a.z += dz > 0 ? hz - Math.abs(dz) : -(hz - Math.abs(dz));
-        a.vz *= -0.15;
-      }
+    if (obs.kind === 'rotor') {
+      const ang = rotorAngles[obs.id] ?? 0;
+      resolveOBBCollision(a, obs.x, obs.z, obs.width, obs.depth, 0, obs.height, ang, padR);
+      continue;
     }
+    const topY = (obs.kind === 'bridge' || obs.kind === 'platform')
+      ? (obs.y ?? obs.height)
+      : (obs.y ?? 0) + obs.height;
+    const botY = topY - obs.height;
+    resolveOBBCollision(a, obs.x, obs.z, obs.width, obs.depth, botY, topY, obs.rotation ?? 0, padR);
   }
 
   // Arena bounds / ring-out
   const distC = Math.hypot(a.x, a.z);
-  const maxR = arena.radius - 1.3;
+  const maxR = arena.radius - 1.5;
   if (distC > maxR) {
     if (arena.ringOut && !a.stats.canFly) {
       if (distC > arena.radius + 1.8) {
@@ -610,7 +734,7 @@ function fireManualWeapon(
   const dy = Math.sin(pitch);
   const dz = Math.cos(yaw) * Math.cos(pitch);
   const mx = a.x + fx * 1.9;
-  const my = a.y + 1.85;
+  const my = a.y + 3.0;
   const mz = a.z + fz * 1.9;
 
   events.push({ kind: 'muzzle', x: mx, y: my, z: mz, color: def.colorAccent });
@@ -780,7 +904,7 @@ function stepProjectilesAndFields(
     let hit = false;
     for (const target of actors) {
       if (!target.alive || target.id === p.ownerId) continue;
-      if (Math.hypot(p.x - target.x, p.z - target.z) < 2.25 && Math.abs(p.y - (target.y + 1.6)) < 2.6) {
+      if (Math.hypot(p.x - target.x, p.z - target.z) < 2.4 && Math.abs(p.y - (target.y + 2.6)) < 3.1) {
         const attacker = actors.find((a) => a.id === p.ownerId) ?? null;
         if (p.kind === 'cryo') {
           target.slowTimer = Math.max(target.slowTimer, 2.2);

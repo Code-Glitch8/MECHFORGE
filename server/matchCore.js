@@ -5,114 +5,180 @@
 
 export const ARENA_CONFIGS = {
   cinder_basin: {
-    radius: 34, ringOut: false, surfaceType: 'volcanic', friction: 0.91,
-    spawns: [
-      { x: -17, y: 0, z: -17, facing: Math.PI * 0.25 },
-      { x: 17, y: 0, z: 17, facing: -Math.PI * 0.75 },
-      { x: 17, y: 0, z: -17, facing: -Math.PI * 0.25 },
-      { x: -17, y: 0, z: 17, facing: Math.PI * 0.75 }
-    ],
+    radius: 52, ringOut: false, surfaceType: 'volcanic', friction: 0.91, pitFloorY: -2.2, hasLavaFloor: true,
+    spawns: [{ x: -28, y: 0, z: -28, facing: Math.PI * 0.25 }, { x: 28, y: 0, z: 28, facing: -Math.PI * 0.75 }, { x: 28, y: 0, z: -28, facing: -Math.PI * 0.25 }, { x: -28, y: 0, z: 28, facing: Math.PI * 0.75 }],
     obstacles: [
-      { x: -12, z: 0, width: 3.6, depth: 3.6, height: 6.5 },
-      { x: 12, z: 0, width: 3.6, depth: 3.6, height: 6.5 }
+      { id: 'cb_d_nw', kind: 'platform', x: -24, y: 0, z: -24, width: 22, depth: 22, height: 2.2 },
+      { id: 'cb_d_se', kind: 'platform', x: 24, y: 0, z: 24, width: 22, depth: 22, height: 2.2 },
+      { id: 'cb_d_ne', kind: 'platform', x: 24, y: 0, z: -24, width: 22, depth: 22, height: 2.2 },
+      { id: 'cb_d_sw', kind: 'platform', x: -24, y: 0, z: 24, width: 22, depth: 22, height: 2.2 },
+      { id: 'cb_mid', kind: 'platform', x: 0, y: 0, z: 0, width: 20, depth: 20, height: 2.2 },
+      { id: 'cb_br_n', kind: 'bridge', x: 0, y: 0, z: -22, width: 10, depth: 24, height: 2.2 },
+      { id: 'cb_br_s', kind: 'bridge', x: 0, y: 0, z: 22, width: 10, depth: 24, height: 2.2 },
+      { id: 'cb_br_w', kind: 'bridge', x: -22, y: 0, z: 0, width: 24, depth: 10, height: 2.2 },
+      { id: 'cb_br_e', kind: 'bridge', x: 22, y: 0, z: 0, width: 24, depth: 10, height: 2.2 },
+      { id: 'cb_upper_c', kind: 'platform', x: 0, y: 4.2, z: 0, width: 14, depth: 14, height: 1.2 },
+      { id: 'cb_upper_w', kind: 'platform', x: -30, y: 4.2, z: 0, width: 12, depth: 14, height: 1.2 },
+      { id: 'cb_upper_e', kind: 'platform', x: 30, y: 4.2, z: 0, width: 12, depth: 14, height: 1.2 },
+      { id: 'cb_p1', kind: 'pillar', x: -17, y: 0, z: -17, width: 3.8, depth: 3.8, height: 7.5 },
+      { id: 'cb_p2', kind: 'pillar', x: 17, y: 0, z: 17, width: 3.8, depth: 3.8, height: 7.5 },
+      { id: 'cb_p3', kind: 'pillar', x: 17, y: 0, z: -17, width: 3.8, depth: 3.8, height: 7.5 },
+      { id: 'cb_p4', kind: 'pillar', x: -17, y: 0, z: 17, width: 3.8, depth: 3.8, height: 7.5 }
+    ],
+    ramps: [
+      { x: 0, z: -38, width: 6, length: 9, lowY: -2.2, highY: 0, dirX: 0, dirZ: 1 },
+      { x: 0, z: 38, width: 6, length: 9, lowY: -2.2, highY: 0, dirX: 0, dirZ: -1 },
+      { x: -38, z: 0, width: 6, length: 9, lowY: -2.2, highY: 0, dirX: 1, dirZ: 0 },
+      { x: 38, z: 0, width: 6, length: 9, lowY: -2.2, highY: 0, dirX: -1, dirZ: 0 },
+      { x: 0, z: -12.5, width: 5.5, length: 11, lowY: 0, highY: 4.2, dirX: 0, dirZ: 1 },
+      { x: 0, z: 12.5, width: 5.5, length: 11, lowY: 0, highY: 4.2, dirX: 0, dirZ: -1 }
+    ],
+    launchPads: [
+      { x: -18, y: 0, z: 0, radius: 2.6, vx: -8, vy: 18, vz: 0 },
+      { x: 18, y: 0, z: 0, radius: 2.6, vx: 8, vy: 18, vz: 0 },
+      { x: -13, y: -2.2, z: -10, radius: 3.0, vx: -6, vy: 17, vz: -6 },
+      { x: 13, y: -2.2, z: 10, radius: 3.0, vx: 6, vy: 17, vz: 6 }
     ],
     hazards: [
-      { id: 'cb_lava1', kind: 'lava', x: -9, z: -12, radius: 4.5, intensity: 16, period: 7, telegraph: 1.8 },
-      { id: 'cb_lava2', kind: 'lava', x: 9, z: 12, radius: 4.5, intensity: 16, period: 7, telegraph: 1.8 },
-      { id: 'cb_vent1', kind: 'lava', x: 0, z: -22, radius: 4.2, intensity: 14, period: 6, telegraph: 1.5 },
-      { id: 'cb_vent2', kind: 'lava', x: 0, z: 22, radius: 4.2, intensity: 14, period: 6, telegraph: 1.5 }
+      { id: 'cb_lava_pit_nw', kind: 'lava', x: -12, z: -12, width: 12, depth: 12, radius: 6, intensity: 14 },
+      { id: 'cb_lava_pit_se', kind: 'lava', x: 12, z: 12, width: 12, depth: 12, radius: 6, intensity: 14 },
+      { id: 'cb_lava_pit_ne', kind: 'lava', x: 12, z: -12, width: 12, depth: 12, radius: 6, intensity: 14 },
+      { id: 'cb_lava_pit_sw', kind: 'lava', x: -12, z: 12, width: 12, depth: 12, radius: 6, intensity: 14 }
     ]
   },
   frostbite_foundry: {
-    radius: 34, ringOut: false, surfaceType: 'ice', friction: 0.968,
-    spawns: [
-      { x: -17, y: 0, z: -17, facing: Math.PI * 0.25 },
-      { x: 17, y: 0, z: 17, facing: -Math.PI * 0.75 },
-      { x: 17, y: 0, z: -17, facing: -Math.PI * 0.25 },
-      { x: -17, y: 0, z: 17, facing: Math.PI * 0.75 }
-    ],
+    radius: 52, ringOut: false, surfaceType: 'ice', friction: 0.968,
+    spawns: [{ x: -28, y: 0, z: -28, facing: Math.PI * 0.25 }, { x: 28, y: 0, z: 28, facing: -Math.PI * 0.75 }, { x: 28, y: 0, z: -28, facing: -Math.PI * 0.25 }, { x: -28, y: 0, z: 28, facing: Math.PI * 0.75 }],
     obstacles: [
-      { x: 0, z: 0, width: 4.2, depth: 4.2, height: 6.0 },
-      { x: -13, z: 0, width: 2.2, depth: 9.0, height: 3.6 },
-      { x: 13, z: 0, width: 2.2, depth: 9.0, height: 3.6 }
+      { id: 'ff_s1', kind: 'structure', x: 0, z: 0, width: 6.2, depth: 6.2, height: 8.0, rotation: 0.78 },
+      { id: 'ff_w1', kind: 'wall', x: -20, z: 0, width: 2.8, depth: 14.0, height: 4.6 },
+      { id: 'ff_w2', kind: 'wall', x: 20, z: 0, width: 2.8, depth: 14.0, height: 4.6 },
+      { id: 'ff_w3', kind: 'wall', x: 0, z: -24, width: 12.0, depth: 2.8, height: 4.2 },
+      { id: 'ff_w4', kind: 'wall', x: 0, z: 24, width: 12.0, depth: 2.8, height: 4.2 },
+      { id: 'ff_dk1', kind: 'platform', x: -28, y: 1.8, z: -18, width: 12, depth: 10, height: 1.8 },
+      { id: 'ff_dk2', kind: 'platform', x: 28, y: 1.8, z: 18, width: 12, depth: 10, height: 1.8 }
     ],
+    ramps: [
+      { x: -28, z: -9.5, width: 6, length: 7, lowY: 0, highY: 1.8, dirX: 0, dirZ: -1 },
+      { x: 28, z: 9.5, width: 6, length: 7, lowY: 0, highY: 1.8, dirX: 0, dirZ: 1 }
+    ],
+    launchPads: [],
     hazards: [
-      { id: 'ff_cryo1', kind: 'cryo', x: -9, z: 11, radius: 5.0, intensity: 1, period: 6.5, telegraph: 1.6 },
-      { id: 'ff_cryo2', kind: 'cryo', x: 9, z: -11, radius: 5.0, intensity: 1, period: 6.5, telegraph: 1.6 }
+      { id: 'ff_cryo1', kind: 'cryo', x: -11, z: 14, width: 7, depth: 14, radius: 5, intensity: 1, period: 7.0, telegraph: 1.8 },
+      { id: 'ff_cryo2', kind: 'cryo', x: 11, z: -14, width: 7, depth: 14, radius: 5, intensity: 1, period: 7.0, telegraph: 1.8 },
+      { id: 'ff_thin1', kind: 'thin_ice', x: 0, z: -13, width: 11, depth: 7, radius: 5, intensity: 10, period: 9.5, telegraph: 2.2 },
+      { id: 'ff_thin2', kind: 'thin_ice', x: 0, z: 13, width: 11, depth: 7, radius: 5, intensity: 10, period: 9.5, telegraph: 2.2 }
     ]
   },
   stormglass_grid: {
-    radius: 33, ringOut: false, surfaceType: 'electric', friction: 0.92,
-    spawns: [
-      { x: -16.5, y: 0, z: -16.5, facing: Math.PI * 0.25 },
-      { x: 16.5, y: 0, z: 16.5, facing: -Math.PI * 0.75 },
-      { x: 16.5, y: 0, z: -16.5, facing: -Math.PI * 0.25 },
-      { x: -16.5, y: 0, z: 16.5, facing: Math.PI * 0.75 }
+    radius: 50, ringOut: false, surfaceType: 'electric', friction: 0.92,
+    spawns: [{ x: -26, y: 0, z: -26, facing: Math.PI * 0.25 }, { x: 26, y: 0, z: 26, facing: -Math.PI * 0.75 }, { x: 26, y: 0, z: -26, facing: -Math.PI * 0.25 }, { x: -26, y: 0, z: 26, facing: Math.PI * 0.75 }],
+    obstacles: [
+      { id: 'sg_p0', kind: 'pillar', x: 0, z: 0, width: 6.2, depth: 6.2, height: 10.0 },
+      { id: 'sg_w1', kind: 'wall', x: -16, z: -16, width: 2.6, depth: 10.0, height: 4.5, rotation: 0.785 },
+      { id: 'sg_w2', kind: 'wall', x: 16, z: 16, width: 2.6, depth: 10.0, height: 4.5, rotation: 0.785 },
+      { id: 'sg_w3', kind: 'wall', x: 16, z: -16, width: 2.6, depth: 10.0, height: 4.5, rotation: -0.785 },
+      { id: 'sg_w4', kind: 'wall', x: -16, z: 16, width: 2.6, depth: 10.0, height: 4.5, rotation: -0.785 },
+      { id: 'sg_walk_w', kind: 'bridge', x: -26, y: 1.5, z: 0, width: 6.0, depth: 26, height: 1.5 },
+      { id: 'sg_walk_e', kind: 'bridge', x: 26, y: 1.5, z: 0, width: 6.0, depth: 26, height: 1.5 }
     ],
-    obstacles: [{ x: 0, z: 0, width: 4.5, depth: 4.5, height: 8.0 }],
+    ramps: [
+      { x: -26, z: -16, width: 5.5, length: 6, lowY: 0, highY: 1.5, dirX: 0, dirZ: 1 },
+      { x: -26, z: 16, width: 5.5, length: 6, lowY: 0, highY: 1.5, dirX: 0, dirZ: -1 },
+      { x: 26, z: -16, width: 5.5, length: 6, lowY: 0, highY: 1.5, dirX: 0, dirZ: 1 },
+      { x: 26, z: 16, width: 5.5, length: 6, lowY: 0, highY: 1.5, dirX: 0, dirZ: -1 }
+    ],
+    launchPads: [],
     hazards: [
-      { id: 'sg_e1', kind: 'electric', x: 0, z: -14, radius: 4.8, intensity: 14, period: 6.0, telegraph: 1.5 },
-      { id: 'sg_e2', kind: 'electric', x: 0, z: 14, radius: 4.8, intensity: 14, period: 6.0, telegraph: 1.5 },
-      { id: 'sg_e3', kind: 'surge', x: -14, z: 0, radius: 4.6, intensity: 12, period: 8.0, telegraph: 1.8 },
-      { id: 'sg_e4', kind: 'surge', x: 14, z: 0, radius: 4.6, intensity: 12, period: 8.0, telegraph: 1.8 }
+      { id: 'sg_e1', kind: 'electric', x: 0, z: -20, width: 14, depth: 10, radius: 6, intensity: 14, period: 6.0, telegraph: 1.6 },
+      { id: 'sg_e2', kind: 'electric', x: 0, z: 20, width: 14, depth: 10, radius: 6, intensity: 14, period: 6.0, telegraph: 1.6 },
+      { id: 'sg_con1', kind: 'surge', x: -15, z: 0, width: 6, depth: 24, radius: 5, intensity: 12, period: 7.5, telegraph: 1.8 },
+      { id: 'sg_con2', kind: 'surge', x: 15, z: 0, width: 6, depth: 24, radius: 5, intensity: 12, period: 7.5, telegraph: 1.8 }
     ]
   },
   scrap_cathedral: {
-    radius: 34, ringOut: false, surfaceType: 'scrap', friction: 0.905,
-    spawns: [
-      { x: -17.5, y: 0, z: -17.5, facing: Math.PI * 0.25 },
-      { x: 17.5, y: 0, z: 17.5, facing: -Math.PI * 0.75 },
-      { x: 17.5, y: 0, z: -17.5, facing: -Math.PI * 0.25 },
-      { x: -17.5, y: 0, z: 17.5, facing: Math.PI * 0.75 }
-    ],
+    radius: 52, ringOut: false, surfaceType: 'scrap', friction: 0.905,
+    spawns: [{ x: -28, y: 0, z: -28, facing: Math.PI * 0.25 }, { x: 28, y: 0, z: 28, facing: -Math.PI * 0.75 }, { x: 28, y: 0, z: -28, facing: -Math.PI * 0.25 }, { x: -28, y: 0, z: 28, facing: Math.PI * 0.75 }],
     obstacles: [
-      { x: -11, z: -4, width: 4.5, depth: 3.0, height: 3.6 },
-      { x: 11, z: 4, width: 4.5, depth: 3.0, height: 3.6 },
-      { x: -14, z: 10, width: 3.2, depth: 3.2, height: 7.5 },
-      { x: 14, z: -10, width: 3.2, depth: 3.2, height: 7.5 }
+      { id: 'sc_c1', kind: 'crate', x: -18, z: -6, width: 6.5, depth: 4.0, height: 4.4 },
+      { id: 'sc_c2', kind: 'crate', x: 18, z: 6, width: 6.5, depth: 4.0, height: 4.4 },
+      { id: 'sc_w1', kind: 'pillar', x: -24, z: 18, width: 4.2, depth: 4.2, height: 9.0 },
+      { id: 'sc_w2', kind: 'pillar', x: 24, z: -18, width: 4.2, depth: 4.2, height: 9.0 },
+      { id: 'sc_pl_c', kind: 'platform', x: 0, y: 4.4, z: 0, width: 12, depth: 12, height: 1.2 },
+      { id: 'sc_cat_w', kind: 'bridge', x: -28, y: 4.4, z: 0, width: 8, depth: 24, height: 1.1 },
+      { id: 'sc_cat_e', kind: 'bridge', x: 28, y: 4.4, z: 0, width: 8, depth: 24, height: 1.1 }
+    ],
+    ramps: [
+      { x: 0, z: -12, width: 6, length: 12, lowY: 0, highY: 4.4, dirX: 0, dirZ: 1 },
+      { x: 0, z: 12, width: 6, length: 12, lowY: 0, highY: 4.4, dirX: 0, dirZ: -1 },
+      { x: -28, z: -17.5, width: 6, length: 11, lowY: 0, highY: 4.4, dirX: 0, dirZ: 1 },
+      { x: 28, z: 17.5, width: 6, length: 11, lowY: 0, highY: 4.4, dirX: 0, dirZ: -1 }
+    ],
+    launchPads: [
+      { x: -12, y: 0, z: 0, radius: 2.6, vx: -10, vy: 18, vz: 0 },
+      { x: 12, y: 0, z: 0, radius: 2.6, vx: 10, vy: 18, vz: 0 }
     ],
     hazards: [
-      { id: 'sc_conv1', kind: 'conveyor', x: -7, z: 0, width: 4.2, depth: 20, radius: 5.5, intensity: 11, dirX: 0, dirZ: 1 },
-      { id: 'sc_conv2', kind: 'conveyor', x: 7, z: 0, width: 4.2, depth: 20, radius: 5.5, intensity: 11, dirX: 0, dirZ: -1 },
-      { id: 'sc_cr1', kind: 'crusher', x: 0, z: -14, radius: 4.0, intensity: 28, period: 7.5, telegraph: 2.0 },
-      { id: 'sc_cr2', kind: 'crusher', x: 0, z: 14, radius: 4.0, intensity: 28, period: 7.5, telegraph: 2.0 }
+      { id: 'sc_conv1', kind: 'conveyor', x: -10, z: 0, width: 5.5, depth: 34, radius: 5.5, intensity: 13, dirX: 0, dirZ: 1 },
+      { id: 'sc_conv2', kind: 'conveyor', x: 10, z: 0, width: 5.5, depth: 34, radius: 5.5, intensity: 13, dirX: 0, dirZ: -1 },
+      { id: 'sc_cr1', kind: 'crusher', x: 0, z: -24, width: 8, depth: 8, radius: 4.5, intensity: 30, period: 7.5, telegraph: 2.0 },
+      { id: 'sc_cr2', kind: 'crusher', x: 0, z: 24, width: 8, depth: 8, radius: 4.5, intensity: 30, period: 7.5, telegraph: 2.0 },
+      { id: 'sc_drop1', kind: 'scrap_drop', x: -20, z: 10, width: 8, depth: 8, radius: 4.0, intensity: 22, period: 8.5, telegraph: 2.2 },
+      { id: 'sc_drop2', kind: 'scrap_drop', x: 20, z: -10, width: 8, depth: 8, radius: 4.0, intensity: 22, period: 8.5, telegraph: 2.2 }
     ]
   },
   skyrail_citadel: {
-    radius: 28, ringOut: true, surfaceType: 'sky', friction: 0.92,
-    spawns: [
-      { x: -13.5, y: 0, z: -13.5, facing: Math.PI * 0.25 },
-      { x: 13.5, y: 0, z: 13.5, facing: -Math.PI * 0.75 },
-      { x: 13.5, y: 0, z: -13.5, facing: -Math.PI * 0.25 },
-      { x: -13.5, y: 0, z: 13.5, facing: Math.PI * 0.75 }
-    ],
+    radius: 44, ringOut: true, surfaceType: 'sky', friction: 0.92,
+    spawns: [{ x: -22, y: 0, z: -22, facing: Math.PI * 0.25 }, { x: 22, y: 0, z: 22, facing: -Math.PI * 0.75 }, { x: 22, y: 0, z: -22, facing: -Math.PI * 0.25 }, { x: -22, y: 0, z: 22, facing: Math.PI * 0.75 }],
     obstacles: [
-      { x: -11, z: 0, width: 2.6, depth: 2.6, height: 5.2 },
-      { x: 11, z: 0, width: 2.6, depth: 2.6, height: 5.2 }
+      { id: 'sr_mid_w', kind: 'platform', x: -20, y: 4.4, z: 0, width: 12, depth: 18, height: 1.2 },
+      { id: 'sr_mid_e', kind: 'platform', x: 20, y: 4.4, z: 0, width: 12, depth: 18, height: 1.2 },
+      { id: 'sr_top_c', kind: 'platform', x: 0, y: 8.4, z: 0, width: 14, depth: 12, height: 1.2 },
+      { id: 'sr_t1', kind: 'pillar', x: -12, z: -18, width: 3.2, depth: 3.2, height: 6.2 },
+      { id: 'sr_t2', kind: 'pillar', x: 12, z: 18, width: 3.2, depth: 3.2, height: 6.2 }
+    ],
+    ramps: [
+      { x: -20, z: -15, width: 6, length: 12, lowY: 0, highY: 4.4, dirX: 0, dirZ: 1 },
+      { x: 20, z: 15, width: 6, length: 12, lowY: 0, highY: 4.4, dirX: 0, dirZ: -1 },
+      { x: -10.5, z: 0, width: 5.5, length: 7, lowY: 4.4, highY: 8.4, dirX: 1, dirZ: 0 },
+      { x: 10.5, z: 0, width: 5.5, length: 7, lowY: 4.4, highY: 8.4, dirX: -1, dirZ: 0 }
+    ],
+    launchPads: [
+      { x: 0, y: 0, z: -20, radius: 2.8, vx: 0, vy: 22, vz: 10 },
+      { x: 0, y: 0, z: 20, radius: 2.8, vx: 0, vy: 22, vz: -10 },
+      { x: -20, y: 4.4, z: 6, radius: 2.4, vx: 11, vy: 15, vz: -3 },
+      { x: 20, y: 4.4, z: -6, radius: 2.4, vx: -11, vy: 15, vz: 3 }
     ],
     hazards: [
-      { id: 'sr_w1', kind: 'wind', x: 0, z: -10, radius: 7.2, intensity: 11, dirX: 1, dirZ: 0 },
-      { id: 'sr_w2', kind: 'wind', x: 0, z: 10, radius: 7.2, intensity: 11, dirX: -1, dirZ: 0 }
+      { id: 'sr_w1', kind: 'wind', x: 0, z: -14, width: 22, depth: 8, radius: 7, intensity: 13, dirX: 1, dirZ: 0 },
+      { id: 'sr_w2', kind: 'wind', x: 0, z: 14, width: 22, depth: 8, radius: 7, intensity: 13, dirX: -1, dirZ: 0 },
+      { id: 'sr_br1', kind: 'collapsing', x: -31, z: 0, width: 8, depth: 8, radius: 4, intensity: 10, period: 10.0, telegraph: 2.4 },
+      { id: 'sr_br2', kind: 'collapsing', x: 31, z: 0, width: 8, depth: 8, radius: 4, intensity: 10, period: 10.0, telegraph: 2.4 }
     ]
   },
   hydrocore_reactor: {
-    radius: 33, ringOut: false, surfaceType: 'hydro', friction: 0.915,
-    spawns: [
-      { x: -16.5, y: 0, z: -16.5, facing: Math.PI * 0.25 },
-      { x: 16.5, y: 0, z: 16.5, facing: -Math.PI * 0.75 },
-      { x: 16.5, y: 0, z: -16.5, facing: -Math.PI * 0.25 },
-      { x: -16.5, y: 0, z: 16.5, facing: Math.PI * 0.75 }
-    ],
+    radius: 50, ringOut: false, surfaceType: 'hydro', friction: 0.915,
+    spawns: [{ x: -26, y: 0, z: -26, facing: Math.PI * 0.25 }, { x: 26, y: 0, z: 26, facing: -Math.PI * 0.75 }, { x: 26, y: 0, z: -26, facing: -Math.PI * 0.25 }, { x: -26, y: 0, z: 26, facing: Math.PI * 0.75 }],
     obstacles: [
-      { x: 0, z: 0, width: 4.0, depth: 4.0, height: 8.5 },
-      { x: -14, z: 0, width: 3.4, depth: 6.0, height: 3.2 },
-      { x: 14, z: 0, width: 3.4, depth: 6.0, height: 3.2 }
+      { id: 'hc_core', kind: 'pillar', x: 0, z: 0, width: 5.5, depth: 5.5, height: 10.5 },
+      { id: 'hc_rot1', kind: 'rotor', x: 0, z: 0, width: 24.0, depth: 1.8, height: 3.6, rotSpeed: 0.42 },
+      { id: 'hc_c1', kind: 'crate', x: -22, z: 0, width: 4.8, depth: 8.5, height: 4.0 },
+      { id: 'hc_c2', kind: 'crate', x: 22, z: 0, width: 4.8, depth: 8.5, height: 4.0 },
+      { id: 'hc_wk_n', kind: 'bridge', x: 0, y: 1.4, z: -26, width: 16, depth: 5.5, height: 1.4 },
+      { id: 'hc_wk_s', kind: 'bridge', x: 0, y: 1.4, z: 26, width: 16, depth: 5.5, height: 1.4 }
     ],
+    ramps: [
+      { x: -11, z: -26, width: 5.5, length: 6, lowY: 0, highY: 1.4, dirX: 1, dirZ: 0 },
+      { x: 11, z: 26, width: 5.5, length: 6, lowY: 0, highY: 1.4, dirX: -1, dirZ: 0 }
+    ],
+    launchPads: [],
     hazards: [
-      { id: 'hc_w1', kind: 'water', x: -9, z: 9, radius: 7.5, intensity: 1 },
-      { id: 'hc_w2', kind: 'water', x: 9, z: -9, radius: 7.5, intensity: 1 },
-      { id: 'hc_cur1', kind: 'current', x: 0, z: -14, radius: 5.0, intensity: 12, dirX: 1, dirZ: 0 },
-      { id: 'hc_st1', kind: 'steam', x: 0, z: 14, radius: 4.8, intensity: 13, period: 6.5, telegraph: 1.6 }
+      { id: 'hc_w1', kind: 'water', x: -16, z: 16, width: 18, depth: 12, radius: 7.5, intensity: 1 },
+      { id: 'hc_w2', kind: 'water', x: 16, z: -16, width: 18, depth: 12, radius: 7.5, intensity: 1 },
+      { id: 'hc_cur1', kind: 'current', x: 0, z: -17, width: 22, depth: 6.5, radius: 5, intensity: 14, dirX: 1, dirZ: 0 },
+      { id: 'hc_cur2', kind: 'current', x: 0, z: 17, width: 22, depth: 6.5, radius: 5, intensity: 14, dirX: -1, dirZ: 0 },
+      { id: 'hc_st1', kind: 'steam', x: -16, z: -14, width: 8, depth: 6, radius: 4.5, intensity: 13, period: 6.5, telegraph: 1.6 },
+      { id: 'hc_st2', kind: 'steam', x: 16, z: 14, width: 8, depth: 6, radius: 4.5, intensity: 13, period: 6.5, telegraph: 1.6 }
     ]
   }
 };
@@ -390,17 +456,66 @@ export class AuthoritativeMatch {
     a.vx *= damp;
     a.vz *= damp;
 
-    // Static obstacle AABB collision
-    const r = 1.5;
+    // Static & rotating OBB obstacle collision + walkable elevation decks/ramps/launch pads!
+    const arenaSupport = (x, z, curY) => {
+      let best = this.arena.pitFloorY !== undefined ? this.arena.pitFloorY : 0;
+      if (this.arena.ramps) {
+        for (const rp of this.arena.ramps) {
+          const l = Math.hypot(rp.dirX, rp.dirZ) || 1;
+          const ux = rp.dirX / l, uz = rp.dirZ / l;
+          const dx = x - rp.x, dz = z - rp.z;
+          const along = dx * ux + dz * uz;
+          const across = dx * -uz + dz * ux;
+          if (Math.abs(along) <= rp.length / 2 + 0.45 && Math.abs(across) <= rp.width / 2 + 0.45) {
+            const ry = rp.lowY + (rp.highY - rp.lowY) * clamp((along + rp.length / 2) / Math.max(0.01, rp.length), 0, 1);
+            if (ry <= curY + 1.15 && ry > best) best = ry;
+          }
+        }
+      }
+      for (const obs of this.arena.obstacles) {
+        if (obs.kind === 'rotor') continue;
+        const topY = (obs.kind === 'bridge' || obs.kind === 'platform') ? (obs.y ?? obs.height) : (obs.y ?? 0) + obs.height;
+        if (topY > curY + 1.15) continue;
+        const rot = obs.rotation || 0;
+        const dx = x - obs.x, dz = z - obs.z;
+        const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
+        const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
+        if (Math.abs(lx) <= obs.width / 2 + 0.85 && Math.abs(lz) <= obs.depth / 2 + 0.85 && topY > best) best = topY;
+      }
+      return best;
+    };
+
+    const supY = arenaSupport(a.x, a.z, a.y);
+    if (a.y < supY) { a.y = supY; a.vy = Math.max(0, a.vy); }
+    if (this.arena.hasLavaFloor && this.arena.pitFloorY !== undefined && a.y <= this.arena.pitFloorY + 0.55 && !st.canFly) {
+      this.damage(a, 15 * dt, null, '#ff5c28');
+    }
+    if (this.arena.launchPads && !a.launchCd) {
+      for (const lp of this.arena.launchPads) {
+        if (Math.hypot(a.x - lp.x, a.z - lp.z) <= lp.radius + 0.5 && Math.abs(a.y - lp.y) < 1.25) {
+          a.vx = lp.vx; a.vy = lp.vy; a.vz = lp.vz; a.launchCd = 0.9;
+          break;
+        }
+      }
+    }
+    a.launchCd = Math.max(0, (a.launchCd || 0) - dt);
+
+    const r = 1.65;
     for (const obs of this.arena.obstacles) {
-      if (a.y > obs.height - 0.5) continue;
-      const hx = obs.width / 2 + r;
-      const hz = obs.depth / 2 + r;
-      const dx = a.x - obs.x;
-      const dz = a.z - obs.z;
-      if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
-        if (hx - Math.abs(dx) < hz - Math.abs(dz)) a.x += dx > 0 ? hx - Math.abs(dx) : -(hx - Math.abs(dx));
-        else a.z += dz > 0 ? hz - Math.abs(dz) : -(hz - Math.abs(dz));
+      const rot = obs.kind === 'rotor' ? this.elapsed * (obs.rotSpeed || 0.42) : (obs.rotation || 0);
+      const topY = (obs.kind === 'bridge' || obs.kind === 'platform') ? (obs.y ?? obs.height) : (obs.y ?? 0) + obs.height;
+      const botY = topY - obs.height;
+      if (a.y + 4.4 <= botY || a.y >= topY - 0.55) continue;
+      const dx = a.x - obs.x, dz = a.z - obs.z;
+      const lx = dx * Math.cos(-rot) - dz * Math.sin(-rot);
+      const lz = dx * Math.sin(-rot) + dz * Math.cos(-rot);
+      const hx = obs.width / 2 + r, hz = obs.depth / 2 + r;
+      if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
+        const px = hx - Math.abs(lx), pz = hz - Math.abs(lz);
+        const nxL = px < pz ? (lx >= 0 ? px : -px) : 0;
+        const nzL = px < pz ? 0 : (lz >= 0 ? pz : -pz);
+        a.x += nxL * Math.cos(rot) - nzL * Math.sin(rot);
+        a.z += nxL * Math.sin(rot) + nzL * Math.cos(rot);
       }
     }
 

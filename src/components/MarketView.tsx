@@ -233,10 +233,10 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
           {selectedGhostDef.category === 'weapon' && (
             <div style={{ display: 'flex', gap: 6 }}>
               <button className={`mf-btn mf-btn-sm ${weaponSlot === 'primary' ? 'mf-btn-cyan' : ''}`} style={{ flex: 1 }} onClick={() => setWeaponSlot('primary')}>
-                Primary (R)
+                Right Arm (R)
               </button>
               <button className={`mf-btn mf-btn-sm ${weaponSlot === 'secondary' ? 'mf-btn-cyan' : ''}`} style={{ flex: 1 }} onClick={() => setWeaponSlot('secondary')}>
-                Secondary (L)
+                Left Arm (L)
               </button>
             </div>
           )}

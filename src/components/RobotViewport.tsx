@@ -99,13 +99,13 @@ export function RobotViewport({
     scene.environmentIntensity = 0.85;
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(40, (el.clientWidth || 800) / Math.max(1, el.clientHeight || 600), 0.1, 140);
+    const camera = new THREE.PerspectiveCamera(40, (el.clientWidth || 800) / Math.max(1, el.clientHeight || 600), 0.1, 160);
     if (cameraPreset === 'menu') {
-      camera.position.set(5.4, 3.2, 8.2);
+      camera.position.set(7.2, 4.4, 11.4);
     } else if (cameraPreset === 'inspect') {
-      camera.position.set(3.4, 2.2, 4.2);
+      camera.position.set(5.6, 3.5, 8.2);
     } else {
-      camera.position.set(4.6, 2.9, 6.2);
+      camera.position.set(7.4, 4.2, 10.8);
     }
     cameraRef.current = camera;
 
@@ -114,10 +114,10 @@ export function RobotViewport({
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
     controls.enabled = interactive;
-    controls.minDistance = 2.6;
-    controls.maxDistance = 14;
+    controls.minDistance = 3.4;
+    controls.maxDistance = 20;
     controls.maxPolarAngle = Math.PI * 0.49;
-    controls.target.set(0, 1.65, 0);
+    controls.target.set(0, 2.75, 0);
     controls.autoRotate = autoRotate;
     controls.autoRotateSpeed = 0.85;
     controlsRef.current = controls;
@@ -289,10 +289,10 @@ export function RobotViewport({
 
     if (design) {
       const rig = buildRobotRig(design);
-      rig.root.position.y = showHangar ? 0.36 : 0;
+      rig.root.position.y = showHangar ? 0.40 : 0;
       scene.add(rig.root);
       rigRef.current = rig;
-      if (controlsRef.current) controlsRef.current.target.set(0, rig.baseGroundOffset + 0.15, 0);
+      if (controlsRef.current) controlsRef.current.target.set(0, rig.baseGroundOffset + (showHangar ? 0.35 : 0.05), 0);
     }
   }, [design, previewComponentId, showHangar, partsTick]);
 
@@ -325,19 +325,24 @@ export function RobotViewport({
     }
 
     if (!ghostCompatible) {
-      // Float clearly beside the robot rather than mis-attaching an incompatible part
-      ghost.position.set(2.3, 0.4, 0.6);
+      // Float clearly beside the humanoid mech rather than mis-attaching an incompatible part
+      ghost.position.set(2.9, 0.8, 0.6);
       rig.bodyGroup.add(ghost);
     } else if (targetMountId === 'core' || gDef.category === 'chassis') {
-      ghost.position.set(0, 0, 0);
+      ghost.position.set(0, 0.52, 0);
       ghost.scale.setScalar(1.03);
+      rig.bodyGroup.add(ghost);
+    } else if (targetMountId === 'movement' || gDef.category === 'movement') {
+      ghost.position.set(0, 0, 0);
+      ghost.scale.setScalar(1.02);
       rig.bodyGroup.add(ghost);
     } else {
       const mp = chassisDef.mountPoints?.find((m) => m.id === targetMountId);
-      const pos = mp?.position ?? [0, 0.2, 0];
+      const pos = mp?.position ?? [0, 1.1, 0];
       ghost.position.set(pos[0], pos[1], pos[2]);
       if (mp?.rotation) ghost.rotation.set(mp.rotation[0], mp.rotation[1], mp.rotation[2]);
-      if (gDef.category === 'enhancement') ghost.scale.setScalar(0.84);
+      if (targetMountId === 'secondary') ghost.scale.set(-1.04, 1.04, 1.04);
+      else if (gDef.category === 'enhancement') ghost.scale.setScalar(0.92);
       else ghost.scale.setScalar(1.04); // slight margin so outline clearly frames replacement parts
       rig.bodyGroup.add(ghost);
     }

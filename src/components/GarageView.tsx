@@ -280,8 +280,18 @@ export function GarageView({
               gap: 6
             }}
           >
-            <div className="mf-section-label" style={{ marginBottom: 4 }}>Components</div>
+            <div className="mf-section-label" style={{ marginBottom: 4 }}>Humanoid Mech Slots</div>
             {CATEGORIES.map((cat) => {
+              const slotHint: Record<ComponentCategory, string> = {
+                chassis: 'Torso Frame',
+                movement: 'Legs & Jetpack',
+                weapon: 'Weapon Arms (R/L)',
+                defence: 'Chest / Shield',
+                sensor: 'Head / Visor',
+                utility: 'Back Pack',
+                special: 'Dorsal Core',
+                enhancement: 'Spine Core'
+              };
               const installed = activeRobot.parts.filter((p) => getComponent(p.componentId).category === cat.id);
               const active = selectedCat === cat.id;
               return (
@@ -303,6 +313,7 @@ export function GarageView({
                     </span>
                     <span className="font-mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>{cat.count}</span>
                   </div>
+                  <div style={{ fontSize: 9.5, color: 'var(--text-muted)', letterSpacing: '0.04em' }}>{slotHint[cat.id]}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {installed.map((i) => getComponent(i.componentId).name).join(' + ') || 'Empty Slot'}
                   </div>
@@ -583,14 +594,14 @@ export function GarageView({
                     style={{ flex: 1, minWidth: 0 }}
                     onClick={() => setWeaponSlot('primary')}
                   >
-                    Primary (R)
+                    Right Arm (R)
                   </button>
                   <button
                     className={`mf-btn mf-btn-sm ${weaponSlot === 'secondary' ? 'mf-btn-primary' : ''}`}
                     style={{ flex: 1, minWidth: 0 }}
                     onClick={() => setWeaponSlot('secondary')}
                   >
-                    Secondary (L)
+                    Left Arm (L)
                   </button>
                 </div>
               )}

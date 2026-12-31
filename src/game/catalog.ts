@@ -17,14 +17,14 @@ function t(
 
 const STANDARD_MOUNTS = (overrides?: Partial<Record<string, MountPoint>>): MountPoint[] => {
   const base: MountPoint[] = [
-    { id: 'movement', label: 'Movement Bay', accepts: ['movement'], position: [0, -0.28, 0], size: 'heavy', offsetLimit: [0.25, 0.2, 0.25] },
-    { id: 'primary', label: 'Primary Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.78, 0.16, 0.12], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
-    { id: 'secondary', label: 'Secondary Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.78, 0.16, 0.12], size: 'medium', offsetLimit: [0.45, 0.45, 0.55] },
-    { id: 'defence', label: 'Defence Mount', accepts: ['defence', 'universal'], position: [0, 0.14, 0.68], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] },
-    { id: 'sensor', label: 'Sensor Mast', accepts: ['sensor', 'universal'], position: [0, 0.68, 0.08], size: 'light', offsetLimit: [0.3, 0.3, 0.35] },
-    { id: 'utility', label: 'Utility Bay', accepts: ['utility', 'universal'], position: [0, 0.12, -0.68], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
-    { id: 'special', label: 'Special Core Slot', accepts: ['special', 'universal'], position: [0, 0.44, -0.52], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
-    { id: 'enhancement', label: 'Enhancement Bay', accepts: ['enhancement'], position: [0, 0.38, -0.18], size: 'light', offsetLimit: [0.15, 0.15, 0.15] },
+    { id: 'movement', label: 'Legs & Propulsion', accepts: ['movement'], position: [0, 0, 0], size: 'heavy', offsetLimit: [0.25, 0.2, 0.25] },
+    { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [0.99, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+    { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-0.99, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.45, 0.55] },
+    { id: 'defence', label: 'Chest / Shield Mount', accepts: ['defence', 'universal'], position: [0, 1.06, 0.62], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] },
+    { id: 'sensor', label: 'Head / Sensor Visor', accepts: ['sensor', 'universal'], position: [0, 1.66, 0.02], size: 'light', offsetLimit: [0.25, 0.25, 0.25] },
+    { id: 'utility', label: 'Back Utility Pack', accepts: ['utility', 'universal'], position: [0, 0.88, -0.78], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
+    { id: 'special', label: 'Dorsal Core Slot', accepts: ['special', 'universal'], position: [0, 1.34, -0.74], size: 'medium', offsetLimit: [0.35, 0.35, 0.35] },
+    { id: 'enhancement', label: 'Spine Core Module', accepts: ['enhancement'], position: [0, 1.12, -0.40], size: 'light', offsetLimit: [0.15, 0.15, 0.15] },
   ];
   return base.map((m) => (overrides && overrides[m.id] ? { ...m, ...overrides[m.id] } : m));
 };
@@ -57,9 +57,9 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['light_chassis', 'fast_chassis'],
     size: 'light',
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Primary Hardpoint (R)', accepts: ['weapon', 'universal'], position: [0.68, 0.15, 0.15], size: 'medium', offsetLimit: [0.35, 0.35, 0.45] },
-      secondary: { id: 'secondary', label: 'Secondary Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-0.68, 0.15, 0.15], size: 'light', offsetLimit: [0.35, 0.35, 0.45] },
-      defence: { id: 'defence', label: 'Defence Mount', accepts: ['defence', 'universal'], position: [0, 0.08, 0.62], size: 'medium', offsetLimit: [0.25, 0.25, 0.25] }
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [0.80, 1.24, 0], size: 'medium', offsetLimit: [0.35, 0.35, 0.45] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-0.80, 1.24, 0], size: 'light', offsetLimit: [0.35, 0.35, 0.45] },
+      defence: { id: 'defence', label: 'Chest / Shield Mount', accepts: ['defence', 'universal'], position: [0, 1.06, 0.54], size: 'medium', offsetLimit: [0.25, 0.25, 0.25] }
     }),
     colorAccent: '#58b4e0',
     tuningSpecs: [
@@ -123,9 +123,10 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['heavy_chassis', 'defensive_chassis'],
     size: 'heavy',
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Primary Hardpoint (R)', accepts: ['weapon', 'universal'], position: [1.05, 0.2, 0.14], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
-      secondary: { id: 'secondary', label: 'Secondary Hardpoint (L)', accepts: ['weapon', 'universal'], position: [-1.05, 0.2, 0.14], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
-      defence: { id: 'defence', label: 'Bastion Shield Mount', accepts: ['defence', 'universal'], position: [0, 0.14, 0.88], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [1.29, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-1.29, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.4, 0.5] },
+      defence: { id: 'defence', label: 'Bastion Chest Shield', accepts: ['defence', 'universal'], position: [0, 1.06, 0.76], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] },
+      utility: { id: 'utility', label: 'Back Utility Pack', accepts: ['utility', 'universal'], position: [0, 0.90, -0.88], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
     }),
     colorAccent: '#d98a2b',
     tuningSpecs: [
@@ -158,7 +159,9 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['walker_chassis', 'high_stability'],
     size: 'medium',
     mountPoints: STANDARD_MOUNTS({
-      movement: { id: 'movement', label: 'Gyro Leg Socket', accepts: ['movement'], position: [0, -0.45, 0], size: 'heavy', offsetLimit: [0.25, 0.2, 0.25] }
+      movement: { id: 'movement', label: 'Gyro Leg Socket', accepts: ['movement'], position: [0, 0, 0], size: 'heavy', offsetLimit: [0.25, 0.2, 0.25] },
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [0.90, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-0.90, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.45, 0.55] }
     }),
     colorAccent: '#48b89f',
     tuningSpecs: [
@@ -191,9 +194,9 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['aero_chassis', 'flight_support'],
     size: 'medium',
     mountPoints: STANDARD_MOUNTS({
-      movement: { id: 'movement', label: 'Propulsion Bay', accepts: ['movement'], position: [0, -0.25, -0.2], size: 'heavy', offsetLimit: [0.3, 0.3, 0.3] },
-      primary: { id: 'primary', label: 'Wing Pylon (R)', accepts: ['weapon', 'universal'], position: [0.95, 0.05, 0.1], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] },
-      secondary: { id: 'secondary', label: 'Wing Pylon (L)', accepts: ['weapon', 'universal'], position: [-0.95, 0.05, 0.1], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] }
+      movement: { id: 'movement', label: 'Legs & Propulsion', accepts: ['movement'], position: [0, 0, 0], size: 'heavy', offsetLimit: [0.3, 0.3, 0.3] },
+      primary: { id: 'primary', label: 'Right Arm / Pylon (R)', accepts: ['weapon', 'universal'], position: [0.93, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] },
+      secondary: { id: 'secondary', label: 'Left Arm / Pylon (L)', accepts: ['weapon', 'universal'], position: [-0.93, 1.24, 0], size: 'medium', offsetLimit: [0.45, 0.35, 0.5] }
     }),
     colorAccent: '#38a8d8',
     tuningSpecs: [
@@ -226,8 +229,10 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['crawler_chassis', 'terrain_resist'],
     size: 'heavy',
     mountPoints: STANDARD_MOUNTS({
-      movement: { id: 'movement', label: 'Undercarriage Rail', accepts: ['movement'], position: [0, -0.52, 0], size: 'heavy', offsetLimit: [0.2, 0.2, 0.35] },
-      sensor: { id: 'sensor', label: 'Low Deck Mast', accepts: ['sensor', 'universal'], position: [0, 0.62, -0.18], size: 'medium', offsetLimit: [0.35, 0.3, 0.4] }
+      movement: { id: 'movement', label: 'Heavy Leg / Track Rig', accepts: ['movement'], position: [0, 0, 0], size: 'heavy', offsetLimit: [0.2, 0.2, 0.35] },
+      primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [1.14, 1.22, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+      secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-1.14, 1.22, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+      sensor: { id: 'sensor', label: 'Head / Sensor Visor', accepts: ['sensor', 'universal'], position: [0, 1.64, 0.02], size: 'medium', offsetLimit: [0.3, 0.25, 0.3] }
     }),
     colorAccent: '#9da95a',
     tuningSpecs: [
@@ -259,10 +264,11 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['siege_chassis', 'heavy_chassis'],
     size: 'heavy',
     mountPoints: STANDARD_MOUNTS({
-      primary: { id: 'primary', label: 'Siege Mount (R)', accepts: ['weapon', 'universal'], position: [1.18, 0.28, 0.22], size: 'heavy', offsetLimit: [0.55, 0.45, 0.55] },
-      secondary: { id: 'secondary', label: 'Siege Mount (L)', accepts: ['weapon', 'universal'], position: [-1.18, 0.28, 0.22], size: 'heavy', offsetLimit: [0.55, 0.45, 0.55] },
-      defence: { id: 'defence', label: 'Front glacis Mount', accepts: ['defence', 'universal'], position: [0, 0.16, 1.02], size: 'heavy', offsetLimit: [0.4, 0.35, 0.35] },
-      utility: { id: 'utility', label: 'Rear Reactor Bay', accepts: ['utility', 'universal'], position: [0, 0.2, -1.0], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
+      primary: { id: 'primary', label: 'Siege Arm (R)', accepts: ['weapon', 'universal'], position: [1.39, 1.26, 0], size: 'heavy', offsetLimit: [0.55, 0.45, 0.55] },
+      secondary: { id: 'secondary', label: 'Siege Arm (L)', accepts: ['weapon', 'universal'], position: [-1.39, 1.26, 0], size: 'heavy', offsetLimit: [0.55, 0.45, 0.55] },
+      defence: { id: 'defence', label: 'Front Glacis Shield', accepts: ['defence', 'universal'], position: [0, 1.06, 0.82], size: 'heavy', offsetLimit: [0.4, 0.35, 0.35] },
+      utility: { id: 'utility', label: 'Rear Reactor Bay', accepts: ['utility', 'universal'], position: [0, 0.92, -0.94], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] },
+      special: { id: 'special', label: 'Dorsal Core Slot', accepts: ['special', 'universal'], position: [0, 1.40, -0.88], size: 'heavy', offsetLimit: [0.35, 0.35, 0.35] }
     }),
     colorAccent: '#c45e3e',
     tuningSpecs: [
@@ -294,9 +300,12 @@ export const COMPONENTS: ComponentDef[] = [
     capabilities: ['modular_chassis', 'universal_chassis'],
     size: 'medium',
     mountPoints: [
-      ...STANDARD_MOUNTS(),
-      { id: 'aux_1', label: 'Universal Rail (Top-R)', accepts: ['universal', 'weapon', 'defence', 'utility', 'sensor'], position: [0.65, 0.72, -0.15], size: 'medium', offsetLimit: [0.55, 0.45, 0.55] },
-      { id: 'aux_2', label: 'Universal Rail (Top-L)', accepts: ['universal', 'weapon', 'defence', 'utility', 'sensor'], position: [-0.65, 0.72, -0.15], size: 'medium', offsetLimit: [0.55, 0.45, 0.55] }
+      ...STANDARD_MOUNTS({
+        primary: { id: 'primary', label: 'Right Arm Weapon (R)', accepts: ['weapon', 'universal'], position: [1.03, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] },
+        secondary: { id: 'secondary', label: 'Left Arm Weapon (L)', accepts: ['weapon', 'universal'], position: [-1.03, 1.24, 0], size: 'heavy', offsetLimit: [0.45, 0.45, 0.55] }
+      }),
+      { id: 'aux_1', label: 'Shoulder Pod (R)', accepts: ['universal', 'weapon', 'defence', 'utility', 'sensor'], position: [0.88, 1.62, -0.18], size: 'medium', offsetLimit: [0.55, 0.45, 0.55] },
+      { id: 'aux_2', label: 'Shoulder Pod (L)', accepts: ['universal', 'weapon', 'defence', 'utility', 'sensor'], position: [-0.88, 1.62, -0.18], size: 'medium', offsetLimit: [0.55, 0.45, 0.55] }
     ],
     colorAccent: '#e5be4f',
     tuningSpecs: [

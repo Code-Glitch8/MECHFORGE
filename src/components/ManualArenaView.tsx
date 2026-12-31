@@ -73,6 +73,8 @@ interface HudData {
   spreadPx: number;
   pointerLocked: boolean;
   practiceDmg: number;
+  inLava: boolean;
+  freezeBuild: number;
 }
 
 export function ManualArenaView({
@@ -222,7 +224,7 @@ export function ManualArenaView({
     scene.environment = envMap.texture;
     scene.environmentIntensity = 0.85;
 
-    const camera = new THREE.PerspectiveCamera(58, (el.clientWidth || 1000) / Math.max(1, el.clientHeight || 640), 0.2, 360);
+    const camera = new THREE.PerspectiveCamera(58, (el.clientWidth || 1000) / Math.max(1, el.clientHeight || 640), 0.2, 420);
     const hemi = new THREE.HemisphereLight(arena.ambientColor, '#4c4640', arena.ambientIntensity);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(arena.sunColor, arena.sunIntensity);
@@ -459,23 +461,48 @@ export function ManualArenaView({
         });
       }
 
-      // Sync arena hazards & rotating barriers
+      // Sync physical rectangular / lane arena hazards & rotating barriers
       for (const hm of env.hazardMeshes) {
         const phase = hazardStates[hm.id] ?? 'idle';
         const mat = hm.mesh.material as THREE.Material & { opacity: number };
-        const bmat = hm.border.material as THREE.MeshBasicMaterial;
+        const bmat = hm.border.material as THREE.LineBasicMaterial;
         if (phase === 'active') {
-          mat.opacity = hm.kind === 'water' ? 0.56 : 0.62;
+          mat.opacity = hm.kind === 'water' || hm.kind === 'current' ? 0.52 : hm.kind === 'conveyor' ? 0.96 : 0.62;
           bmat.opacity = 1.0;
-          if (hm.crusher) hm.crusher.position.y = THREE.MathUtils.lerp(hm.crusher.position.y, 1.8, 0.25);
+          if (hm.crusher) hm.crusher.position.y = THREE.MathUtils.lerp(hm.crusher.position.y, 1.5, 0.28);
+          if (hm.scrapBlock) {
+            hm.scrapBlock.visible = true;
+            hm.scrapBlock.position.y = THREE.MathUtils.lerp(hm.scrapBlock.position.y, 1.15, 0.28);
+          }
+          if (hm.plume) {
+            const pm = hm.plume.material as THREE.MeshBasicMaterial;
+            pm.opacity = THREE.MathUtils.lerp(pm.opacity, hm.kind === 'steam' ? 0.48 : 0.34, 0.18);
+          }
         } else if (phase === 'telegraph') {
-          mat.opacity = 0.28 + Math.sin(now * 0.025) * 0.2;
+          mat.opacity = 0.24 + Math.sin(now * 0.025) * 0.18;
           bmat.color.setHex(0xffc933);
-          if (hm.crusher) hm.crusher.position.y = THREE.MathUtils.lerp(hm.crusher.position.y, 6.2, 0.15);
+          bmat.opacity = 0.95;
+          if (hm.crusher) hm.crusher.position.y = THREE.MathUtils.lerp(hm.crusher.position.y, 6.8, 0.14);
+          if (hm.scrapBlock) {
+            hm.scrapBlock.visible = true;
+            hm.scrapBlock.position.y = 14.0 + Math.sin(now * 0.02) * 0.6;
+          }
+          if (hm.plume) {
+            const pm = hm.plume.material as THREE.MeshBasicMaterial;
+            pm.opacity = THREE.MathUtils.lerp(pm.opacity, 0.14, 0.15);
+          }
         } else {
-          mat.opacity = 0.12;
-          bmat.opacity = 0.4;
-          if (hm.crusher) hm.crusher.position.y = THREE.MathUtils.lerp(hm.crusher.position.y, 10.5, 0.1);
+          mat.opacity = hm.kind === 'lava' ? 0.48 : hm.kind === 'water' || hm.kind === 'current' ? 0.36 : hm.kind === 'conveyor' ? 0.92 : hm.kind === 'thin_ice' || hm.kind === 'collapsing' ? 0.44 : 0.14;
+          bmat.opacity = 0.42;
+          if (hm.crusher) hm.crusher.position.y = THREE.MathUtils.lerp(hm.crusher.position.y, 10.6, 0.1);
+          if (hm.scrapBlock) {
+            hm.scrapBlock.visible = false;
+            hm.scrapBlock.position.y = 18.0;
+          }
+          if (hm.plume) {
+            const pm = hm.plume.material as THREE.MeshBasicMaterial;
+            pm.opacity = THREE.MathUtils.lerp(pm.opacity, 0.0, 0.18);
+          }
         }
       }
       for (const rt of env.rotors) {
@@ -528,14 +555,14 @@ export function ManualArenaView({
       // Update pooled Combat VFX
       vfx.update(dt);
 
-      // Collision-aware Third-Person Chase Camera
+      // Collision-aware Third-Person Chase Camera framed for ~4.9m tall humanoid mechs
       if (myActor) {
         const yaw = aimRef.current.yaw;
         const pitch = aimRef.current.pitch;
-        const backDist = 11.2;
+        const backDist = 14.5;
         const desired = new THREE.Vector3(
           myActor.x - Math.sin(yaw) * backDist * Math.cos(pitch),
-          Math.max(2.6, myActor.y + 4.4 - Math.sin(pitch) * 6.5),
+          Math.max(2.6, myActor.y + 6.4 - Math.sin(pitch) * 7.5),
           myActor.z - Math.cos(yaw) * backDist * Math.cos(pitch)
         );
         // Clamp inside outer wall radius so camera never clips behind walls
@@ -551,9 +578,9 @@ export function ManualArenaView({
         }
         camera.position.lerp(desired, 0.24);
         const lookAt = new THREE.Vector3(
-          myActor.x + Math.sin(yaw) * 14,
-          myActor.y + 2.0 + Math.sin(pitch) * 10,
-          myActor.z + Math.cos(yaw) * 14
+          myActor.x + Math.sin(yaw) * 16,
+          myActor.y + 3.2 + Math.sin(pitch) * 11,
+          myActor.z + Math.cos(yaw) * 16
         );
         camera.lookAt(lookAt);
       }
@@ -596,7 +623,9 @@ export function ManualArenaView({
           feed: [...feedRef.current],
           spreadPx: Math.round((8 + spd * 0.7 + (myActor.recoil || 0) * 14) * stats.modifiers.spreadMult),
           pointerLocked: aimRef.current.locked,
-          practiceDmg: Math.round(myActor.damageDealt || 0)
+          practiceDmg: Math.round(myActor.damageDealt || 0),
+          inLava: Boolean(myActor.inLava),
+          freezeBuild: Math.round(myActor.freezeBuild || 0)
         });
       }
     };
@@ -732,11 +761,11 @@ export function ManualArenaView({
             )}
             {mode === 'practice' && (
               <div style={{ display: 'flex', gap: 6, pointerEvents: 'auto' }}>
-                <div className="mf-stat-chip" style={{ color: '#ffb83d' }}>DMG {hud.practiceDmg}</div>
-                <button className="mf-btn mf-btn-sm" onClick={(e) => { e.stopPropagation(); practiceSimRef.current?.resetPractice(); }}>
+                <div className="mf-stat-chip" style={{ color: '#ffb83d', background: 'rgba(15, 22, 33, 0.9)' }}>DMG {hud.practiceDmg}</div>
+                <button className="mf-btn mf-btn-sm" style={{ background: 'rgba(18, 26, 38, 0.92)' }} onClick={(e) => { e.stopPropagation(); practiceSimRef.current?.resetPractice(); }}>
                   <RotateCcw size={12} /> Reset
                 </button>
-                <button className="mf-btn mf-btn-sm mf-btn-danger" onClick={(e) => { e.stopPropagation(); onExit(); }}>
+                <button className="mf-btn mf-btn-sm mf-btn-danger" style={{ background: 'rgba(84, 24, 28, 0.94)' }} onClick={(e) => { e.stopPropagation(); onExit(); }}>
                   <X size={12} /> Exit
                 </button>
               </div>
@@ -763,6 +792,12 @@ export function ManualArenaView({
               <span className="font-display" style={{ fontSize: 13, fontWeight: 700, color: '#7dd3fc' }}>{playerName}</span>
               <span className="font-mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{hud.speed.toFixed(1)} m/s</span>
             </div>
+            {(hud.inLava || hud.freezeBuild > 5) && (
+              <div style={{ display: 'flex', gap: 6, marginBottom: 4 }}>
+                {hud.inLava && <span className="mf-badge mf-tag-danger" style={{ fontSize: 9, padding: '2px 6px' }}>IN LAVA — JUMP / RAMP!</span>}
+                {hud.freezeBuild > 5 && <span className="mf-badge mf-tag-cyan" style={{ fontSize: 9, padding: '2px 6px' }}>FREEZE {hud.freezeBuild}%</span>}
+              </div>
+            )}
             <div className="mf-bar-track" style={{ height: 9, marginBottom: 4 }}>
               <div className="mf-bar-fill" style={{ width: pct(hud.hp, hud.maxHp), background: 'linear-gradient(90deg,#1d8ac9,#46c7ff)' }} />
             </div>
@@ -788,16 +823,16 @@ export function ManualArenaView({
           </div>
 
           {/* ONLY Installed Weapons & Assigned Abilities — kept cleanly on a single horizontal row */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'stretch', maxWidth: 'calc(100% - 460px)' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'stretch', maxWidth: 'calc(100% - 420px)' }}>
             {primaryPart && (
-              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 108, borderBottom: `2px solid ${hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
+              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 112, borderBottom: `2px solid ${hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
                 <div className="font-mono" style={{ fontSize: 9, color: '#ffb83d', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.primary)} / J</div>
                 <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Primary</div>
                 <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{hud.primaryCd > 0.05 ? `${hud.primaryCd.toFixed(1)}s` : 'READY'}</div>
               </div>
             )}
             {secondaryPart && (
-              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 108, borderBottom: `2px solid ${hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
+              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 112, borderBottom: `2px solid ${hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
                 <div className="font-mono" style={{ fontSize: 9, color: '#8cd8f5', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.secondary)} / K</div>
                 <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Secondary</div>
                 <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{hud.secondaryCd > 0.05 ? `${hud.secondaryCd.toFixed(1)}s` : 'READY'}</div>
@@ -814,15 +849,15 @@ export function ManualArenaView({
                   className="mf-panel"
                   style={{
                     padding: '6px 9px',
-                    minWidth: 78,
-                    flex: '1 1 0',
-                    maxWidth: 118,
+                    minWidth: 88,
+                    flex: '1 1 auto',
+                    maxWidth: 136,
                     opacity: cd > 0.05 || !enoughEn || hud.overheated ? 0.65 : 1,
                     borderBottom: `2px solid ${cd > 0.05 ? '#6f8096' : ab.color}`
                   }}
                 >
                   <div className="font-mono" style={{ fontSize: 9, color: ab.color, whiteSpace: 'nowrap' }}>{formatKeyCode(keyCode)} ({idx + 1})</div>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ab.name}</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{ab.name}</div>
                   <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
                     {cd > 0.05 ? `${cd.toFixed(1)}s` : !enoughEn ? 'LOW EN' : `${Math.round(ab.energyCost)} MW`}
                   </div>

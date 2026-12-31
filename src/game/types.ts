@@ -322,17 +322,46 @@ export interface RobotStats {
 
 export interface ArenaHazard {
   id: string;
-  kind: 'lava' | 'cryo' | 'electric' | 'steam' | 'water' | 'current' | 'wind' | 'conveyor' | 'crusher' | 'collapsing' | 'surge';
+  kind: 'lava' | 'cryo' | 'electric' | 'steam' | 'water' | 'current' | 'wind' | 'conveyor' | 'crusher' | 'collapsing' | 'surge' | 'thin_ice' | 'scrap_drop';
   x: number;
   z: number;
+  y?: number;
   width?: number;
   depth?: number;
   radius: number;
+  shape?: 'rect' | 'pit' | 'lane';
   intensity: number;
   period?: number;
   telegraph?: number;
   dirX?: number;
   dirZ?: number;
+  label?: string;
+}
+
+export interface ArenaRamp {
+  id: string;
+  x: number;
+  z: number;
+  width: number;
+  length: number;
+  lowY: number;
+  highY: number;
+  /** Direction vector from low edge toward high edge (unit or normalized at runtime). */
+  dirX: number;
+  dirZ: number;
+}
+
+export interface ArenaLaunchPad {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  /** Launch velocity impulse applied to robots stepping onto the pad. */
+  vx: number;
+  vy: number;
+  vz: number;
+  cooldown?: number;
   label?: string;
 }
 
@@ -348,6 +377,8 @@ export interface ArenaObstacle {
   rotation?: number;
   rotSpeed?: number;
   unstable?: boolean;
+  /** Whether robots can stand/walk on top of this obstacle (default true for bridge/platform/crate/pillar). */
+  walkable?: boolean;
 }
 
 export interface ArenaSpawn {
@@ -378,8 +409,14 @@ export interface ArenaDef {
   sunIntensity: number;
   floorColor: string;
   accentColor: string;
+  /** Base pit floor Y below platforms (e.g. -2.4 for Cinder Basin lava sea; 0 for grounded arenas). */
+  pitFloorY?: number;
+  /** Whether pitFloorY is molten lava that damages & lets players jump/boost back up. */
+  hasLavaFloor?: boolean;
   spawns: [ArenaSpawn, ArenaSpawn, ArenaSpawn, ArenaSpawn];
   obstacles: ArenaObstacle[];
+  ramps?: ArenaRamp[];
+  launchPads?: ArenaLaunchPad[];
   hazards: ArenaHazard[];
 }
 
