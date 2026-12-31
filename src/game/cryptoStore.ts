@@ -244,7 +244,7 @@ export async function loadEncryptedProfile(): Promise<{ profile: PlayerProfile |
     const profile = migrateProfile(rawProfile, createDefaultProfile(rawProfile.username).settings);
     return { profile };
   } catch {
-    return { profile: null, error: 'Local encrypted profile storage is unavailable or the saved profile is corrupted.' };
+    return { profile: null, error: 'Unable to load saved profile data. Try refreshing or importing a recovery backup.' };
   }
 }
 

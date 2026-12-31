@@ -9,7 +9,6 @@ import {
   saveEncryptedProfile
 } from './game/cryptoStore';
 import { migrateRobotDesign } from './game/profileMigrations';
-import { didRankUp } from './game/ranks';
 import { SKINS } from './game/skins';
 import { computeRobotStats, equipPartOnDesign } from './game/stats';
 import type {
@@ -36,18 +35,18 @@ import {
   ShoppingBag,
   Sparkles,
   Swords,
-  Trophy,
   User,
   Users,
   Wrench
 } from 'lucide-react';
 import { BattleHubView, type LaunchManualMatch } from './components/BattleHubView';
-import { BlueprintsView, FriendsView, ProfileView, RankingsView, SettingsView } from './components/CommunityViews';
+import { BlueprintsView, FriendsView, ProfileView, SettingsView } from './components/CommunityViews';
 import { GarageView } from './components/GarageView';
 import { ManualArenaView } from './components/ManualArenaView';
 import { MarketView } from './components/MarketView';
 import { RobotViewport } from './components/RobotViewport';
 import { SkinCollectionView } from './components/SkinCollectionView';
+import { TutorialOverlay, type TutorialStep } from './components/TutorialOverlay';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Wrench }[] = [
   { id: 'menu', label: 'Home', icon: Home },
@@ -56,10 +55,83 @@ const NAV_ITEMS: { id: AppView; label: string; icon: typeof Wrench }[] = [
   { id: 'market', label: 'Market', icon: ShoppingBag },
   { id: 'collection', label: 'Collection', icon: Palette },
   { id: 'blueprints', label: 'Blueprints', icon: Layers },
-  { id: 'rankings', label: 'Rankings', icon: Trophy },
   { id: 'friends', label: 'Friends', icon: Users },
   { id: 'profile', label: 'Profile', icon: User },
   { id: 'settings', label: 'Settings', icon: Settings }
+];
+
+const MENU_TUTORIAL_STEPS: TutorialStep[] = [
+  {
+    id: 'tut_home',
+    title: 'Welcome to Home',
+    body: 'Your command deck — check credits, active mech stats, and launch right into battle.',
+    selector: '[data-tutorial="nav-menu"]'
+  },
+  {
+    id: 'tut_garage',
+    title: 'Garage',
+    body: 'Customize your robot here: swap chassis, legs, weapons, shields, and skins.',
+    selector: '[data-tutorial="nav-garage"]'
+  },
+  {
+    id: 'tut_battle',
+    title: 'Battle',
+    body: 'Train solo, fight Bots (Low to High difficulty), or play Quick 1v1, FFA & Private rooms.',
+    selector: '[data-tutorial="nav-battle"]'
+  },
+  {
+    id: 'tut_market',
+    title: 'Market & Collection',
+    body: 'Unlock new parts in Market and roll Supply Cases for rare cosmetic skins.',
+    selector: '[data-tutorial="nav-market"]'
+  },
+  {
+    id: 'tut_profile',
+    title: 'Profile & Settings',
+    body: 'Save builds, manage friends for private codes, and back up your profile. Ready to check out the Garage?',
+    selector: '[data-tutorial="nav-profile"]',
+    ctaLabel: 'Go to Garage'
+  }
+];
+
+const GARAGE_TUTORIAL_STEPS: TutorialStep[] = [
+  {
+    id: 'gar_weight',
+    title: 'What is "t" (Weight / Tonnes)?',
+    body: 'Every part weighs tonnes (t). Keep total mass under your chassis max limit (e.g. 140/185t) so your mech stays agile and deployable.',
+    selector: '[data-tutorial="garage-valid"]'
+  },
+  {
+    id: 'gar_mw',
+    title: 'What is "MW" (Megawatt / Megabolt)?',
+    body: 'MW measures power. Weapons, shields & thrusters consume MW — keep your Energy Net positive so energy refills fast during fights.',
+    selector: '[data-tutorial="garage-bars"]'
+  },
+  {
+    id: 'gar_heat',
+    title: 'Heat & Cooling',
+    body: 'Firing builds heat; cooling clears it. If you overheat easily, equip a Coolant Loop or thermal module.',
+    selector: '[data-tutorial="garage-bars"]'
+  },
+  {
+    id: 'gar_dmg',
+    title: 'Damage & DPS',
+    body: 'Damage is single-hit power; DPS is damage per second. Best beginner combo: one fast weapon (Pulse/Arc) + one heavy hitter (Rocket/Bomb).',
+    selector: '[data-tutorial="garage-bars"]'
+  },
+  {
+    id: 'gar_ghost',
+    title: 'Ghost Preview & Skins',
+    body: 'Click any part to preview it right on your mech before equipping. Use Advanced → Skins to customize finishes.',
+    fallbackPos: 'center-left'
+  },
+  {
+    id: 'gar_tip',
+    title: 'Beginner Tip & First Fight',
+    body: 'Keep the badge VALID (green), stay light first, then upgrade weapons. Next: a paused match vs a Low-level bot to learn your HUD!',
+    fallbackPos: 'center',
+    ctaLabel: 'Start Low Bot Fight'
+  }
 ];
 
 interface ToastItem {
@@ -75,6 +147,8 @@ export function App() {
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [view, setView] = useState<AppView>('menu');
   const [activeMatch, setActiveMatch] = useState<LaunchManualMatch | null>(null);
+  const [tutorialPhase, setTutorialPhase] = useState<'none' | 'menu' | 'garage'>('none');
+  const [tutorialStep, setTutorialStep] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Ref-backed authoritative profile pointer so persistence side effects NEVER run inside React state updaters!
@@ -124,11 +198,31 @@ export function App() {
     const clean = usernameInput.trim();
     if (!clean) return;
     const p = await createNewLocalProfile(clean);
+    p.tutorialCompleted = false;
     profileRef.current = p;
     setProfile(p);
     setLoadError(null);
-    toast(`Welcome, ${p.username}! Profile encrypted locally.`, 'ok');
+    setView('menu');
+    setTutorialPhase('menu');
+    setTutorialStep(0);
+    toast(`Welcome, ${p.username}! Profile ready.`, 'ok');
   };
+
+  const finishTutorialFlag = useCallback(() => {
+    setTutorialPhase('none');
+    setTutorialStep(0);
+    const cur = profileRef.current;
+    if (cur && !cur.tutorialCompleted) {
+      commitProfile({ ...cur, tutorialCompleted: true });
+    }
+  }, [commitProfile]);
+
+  const startReplayTutorial = useCallback(() => {
+    setActiveMatch(null);
+    setView('menu');
+    setTutorialPhase('menu');
+    setTutorialStep(0);
+  }, []);
 
   const activeRobot = useMemo(() => {
     if (!profile) return null;
@@ -141,7 +235,7 @@ export function App() {
     return (
       <div className="mf-app" style={{ display: 'grid', placeItems: 'center' }}>
         <div className="font-display" style={{ fontSize: 22, letterSpacing: '0.16em', color: '#ffb83d' }}>
-          UNLOCKING LOCAL HANGAR...
+          LOADING HANGAR...
         </div>
       </div>
     );
@@ -178,11 +272,11 @@ export function App() {
             disabled={!usernameInput.trim()}
             onClick={handleCreateProfile}
           >
-            Initialize Local Profile
+            Create Profile
           </button>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'center' }}>
             <ShieldCheck size={14} color="#38b87c" />
-            Stored locally and encrypted on this device. No account or cloud database required.
+            Your hangar, mechs, and progress are saved securely.
           </div>
         </div>
       </div>
@@ -323,7 +417,7 @@ export function App() {
           id: `bp_${Date.now().toString(36)}`,
           name: design.name,
           author: p.username,
-          description: `${computeRobotStats(design).archetype} build saved locally.`,
+          description: `${computeRobotStats(design).archetype} build saved to Blueprints.`,
           tags: [computeRobotStats(design).archetype],
           design: JSON.parse(JSON.stringify(design)),
           createdAt: Date.now()
@@ -383,16 +477,11 @@ export function App() {
     const nextDmg = cur.totalDamage + (me?.damageDealt ?? 0);
 
     const nextRating = Math.max(800, cur.localRating + ratingDelta);
-    const rankCheck = didRankUp(cur.localRating, nextRating);
-    const nextRankKey = rankCheck.rankedUp
-      ? `${rankCheck.next.tier.id}_${rankCheck.next.division || 'apex'}`
-      : cur.lastRankKey;
 
     commitProfile({
       ...cur,
       credits: cur.credits + credits,
       localRating: nextRating,
-      lastRankKey: nextRankKey,
       matchesPlayed: nextMatches,
       wins: nextWins,
       losses: nextLosses,
@@ -431,6 +520,7 @@ export function App() {
             {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
+                data-tutorial={`nav-${id}`}
                 className={`mf-nav-item ${view === id ? 'active' : ''}`}
                 onClick={() => { soundEngine.click(); setActiveMatch(null); setView(id); }}
               >
@@ -442,7 +532,6 @@ export function App() {
 
           <div className="mf-topbar-stats">
             <div className="mf-stat-chip" style={{ color: '#f2c057' }}>{profile.credits} CR</div>
-            <div className="mf-stat-chip" style={{ color: '#8cd8f5' }}>{profile.localRating} LR</div>
           </div>
         </header>
       )}
@@ -453,12 +542,13 @@ export function App() {
             matchId={activeMatch.matchId}
             mode={activeMatch.mode}
             arenaId={activeMatch.arenaId}
+            botDifficulty={activeMatch.botDifficulty}
+            tutorialMode={activeMatch.tutorialMode}
             playerDesign={activeRobot}
             playerName={profile.username}
-            initialRating={profile.localRating}
-            lastRankKey={profile.lastRankKey}
             settings={profile.settings}
             online={activeMatch.online}
+            onTutorialComplete={finishTutorialFlag}
             onUpdateSettings={handleUpdateSettings}
             onFinished={handleMatchFinished}
             onExit={() => {
@@ -630,8 +720,6 @@ export function App() {
             onDeleteBlueprint={(id) => persistProfile((p) => ({ ...p, savedBlueprints: p.savedBlueprints.filter((b) => b.id !== id) }))}
             onToast={toast}
           />
-        ) : view === 'rankings' ? (
-          <RankingsView profile={profile} />
         ) : view === 'friends' ? (
           <FriendsView
             profile={profile}
@@ -651,6 +739,7 @@ export function App() {
           <SettingsView
             profile={profile}
             onUpdateProfile={commitProfile}
+            onReplayTutorial={startReplayTutorial}
             onResetProfile={async () => {
               await deleteLocalProfile(profile.profileId);
               profileRef.current = null;
@@ -667,6 +756,48 @@ export function App() {
           <div key={t.id} className={`mf-toast ${t.tone ?? ''}`}>{t.msg}</div>
         ))}
       </div>
+
+      {!activeMatch && tutorialPhase === 'menu' && (
+        <TutorialOverlay
+          phaseLabel="Quick Tour"
+          steps={MENU_TUTORIAL_STEPS}
+          stepIndex={tutorialStep}
+          onSkip={finishTutorialFlag}
+          onNext={() => {
+            if (tutorialStep < MENU_TUTORIAL_STEPS.length - 1) {
+              setTutorialStep((s) => s + 1);
+            } else {
+              setView('garage');
+              setTutorialPhase('garage');
+              setTutorialStep(0);
+            }
+          }}
+        />
+      )}
+
+      {!activeMatch && tutorialPhase === 'garage' && (
+        <TutorialOverlay
+          phaseLabel="Garage Guide"
+          steps={GARAGE_TUTORIAL_STEPS}
+          stepIndex={tutorialStep}
+          onSkip={finishTutorialFlag}
+          onNext={() => {
+            if (tutorialStep < GARAGE_TUTORIAL_STEPS.length - 1) {
+              setTutorialStep((s) => s + 1);
+            } else {
+              setTutorialPhase('none');
+              setTutorialStep(0);
+              setActiveMatch({
+                matchId: `tut_bot_low_${Date.now().toString(36)}`,
+                mode: 'bot',
+                arenaId: 'cinder_basin',
+                botDifficulty: 'low',
+                tutorialMode: true
+              });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

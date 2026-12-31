@@ -33,13 +33,15 @@ export type SlotRole =
   | 'enhancement'
   | 'aux';
 
+export type BotDifficulty = 'low' | 'medium' | 'high';
+
 export type MatchMode =
   | 'quick_1v1'
-  | 'ranked_1v1'
   | 'ffa_4p'
   | 'private_1v1'
   | 'private_ffa'
-  | 'practice';
+  | 'practice'
+  | 'bot';
 
 export type ArenaId =
   | 'cinder_basin'
@@ -617,6 +619,7 @@ export interface PlayerProfile {
   unlockedParts: string[];
   unlockedSkinIds?: string[];
   crateOpenCount?: number;
+  tutorialCompleted?: boolean;
   robots: RobotDesign[];
   savedBlueprints: BlueprintEntry[];
   matchHistory: MatchRecord[];
@@ -634,7 +637,6 @@ export type AppView =
   | 'market'
   | 'collection'
   | 'blueprints'
-  | 'rankings'
   | 'friends'
   | 'profile'
   | 'settings';

@@ -16,16 +16,62 @@ import {
   triggerRigLand,
   type RobotRig
 } from '../game/meshFactory';
-import { didRankUp, type RankInfo } from '../game/ranks';
+import { getBotPreset } from '../game/bots';
 import { computeRobotStats, ensureAbilitySlots, formatKeyCode } from '../game/stats';
 import { buildRealisticEnvironment } from '../game/textures';
 import { CombatVfxSystem } from '../game/vfxSystem';
-import type { ArenaId, GameSettings, LimbRuntimeState, MatchMode, MatchStanding, PartDamageState, PartRuntimeState, RobotDesign } from '../game/types';
+import type { ArenaId, BotDifficulty, GameSettings, LimbRuntimeState, MatchMode, MatchStanding, PartDamageState, PartRuntimeState, RobotDesign } from '../game/types';
 import { Crosshair, Eye, Home, Pause, Play, RotateCcw, Settings, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
 import { AbilityCircle, getAbilityIcon } from './AbilityCircle';
 import { ArenaMinimap } from './ArenaMinimap';
-import { AnimatedRankBar, RankBadge, RankUpOverlay } from './RankBadge';
 import { RobotViewport } from './RobotViewport';
+import { TutorialOverlay, type TutorialStep } from './TutorialOverlay';
+
+const HUD_TUTORIAL_STEPS: TutorialStep[] = [
+  {
+    id: 'hud_hp',
+    title: 'Health (HP)',
+    body: 'Your core hull bar. When HP hits 0, your mech is eliminated.',
+    selector: '[data-tutorial="hud-vitals"]'
+  },
+  {
+    id: 'hud_shield',
+    title: 'Shield',
+    body: 'Your blue shield absorbs hits before hull HP takes damage.',
+    selector: '[data-tutorial="hud-vitals"]'
+  },
+  {
+    id: 'hud_energy',
+    title: 'Energy (MW)',
+    body: 'Powers weapons, boosting, flying & abilities — refills automatically over time.',
+    selector: '[data-tutorial="hud-vitals"]'
+  },
+  {
+    id: 'hud_heat',
+    title: 'Heat & Overheat',
+    body: 'Firing & boosting raise Heat. Reach 100% and you Overheat — weapons lock until cooled!',
+    selector: '[data-tutorial="hud-vitals"]'
+  },
+  {
+    id: 'hud_weapons',
+    title: 'Weapons (LMB / RMB)',
+    body: 'Circular icons sweep back to zero as cooldowns finish. Left = primary, Right = secondary.',
+    selector: '[data-tutorial="hud-abilities"]'
+  },
+  {
+    id: 'hud_abil',
+    title: 'Abilities (Q / E / R / F)',
+    body: 'Hover any circle to see its name. Each ring unwinds with its exact cooldown timer.',
+    selector: '[data-tutorial="hud-abilities"]'
+  },
+  {
+    id: 'hud_controls',
+    title: 'Minimap & Controls',
+    body: 'WASD move • Mouse aim • Space jump/fly • Ctrl/C descend • V first-person • Tab scoreboard • Esc menu. Ready to fight?',
+    selector: '[data-tutorial="hud-minimap"]',
+    ctaLabel: 'Start Fight!'
+  }
+];
 
 export interface OnlineMatchSession {
   ws: WebSocket;
@@ -40,12 +86,13 @@ interface ManualArenaViewProps {
   matchId?: string;
   mode: MatchMode;
   arenaId: ArenaId;
+  botDifficulty?: BotDifficulty;
+  tutorialMode?: boolean;
   playerDesign: RobotDesign;
   playerName: string;
-  initialRating?: number;
-  lastRankKey?: string;
   settings: GameSettings;
   online?: OnlineMatchSession | null;
+  onTutorialComplete?: () => void;
   onUpdateSettings?: (patch: Partial<GameSettings>) => void;
   onFinished: (matchId: string, standings: MatchStanding[], credits: number, ratingDelta: number, duration: number) => void;
   onExit: () => void;
@@ -124,12 +171,13 @@ export function ManualArenaView({
   matchId: propMatchId,
   mode,
   arenaId,
+  botDifficulty,
+  tutorialMode = false,
   playerDesign,
   playerName,
-  initialRating = 1000,
-  lastRankKey,
   settings,
   online,
+  onTutorialComplete,
   onUpdateSettings,
   onFinished,
   onExit,
@@ -144,21 +192,15 @@ export function ManualArenaView({
   const lifecycleRef = useRef<MatchLifecycleState>('IN_PROGRESS');
   const frozenDesignRef = useRef<RobotDesign>(playerDesign);
   const frozenNameRef = useRef<string>(playerName);
-  const frozenRatingRef = useRef<number>(initialRating);
-  const frozenLastRankKeyRef = useRef<string | undefined>(lastRankKey);
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
   const footstepAccRef = useRef(0);
-  const rankUpShownRef = useRef(false);
 
   if (lifecycleMatchIdRef.current !== effectiveMatchId) {
     lifecycleMatchIdRef.current = effectiveMatchId;
     lifecycleRef.current = 'IN_PROGRESS';
     frozenDesignRef.current = JSON.parse(JSON.stringify(playerDesign));
     frozenNameRef.current = playerName;
-    frozenRatingRef.current = initialRating;
-    frozenLastRankKeyRef.current = lastRankKey;
-    rankUpShownRef.current = false;
   }
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -180,17 +222,17 @@ export function ManualArenaView({
   const [pauseTab, setPauseTab] = useState<'menu' | 'settings'>('menu');
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [cameraMode, setCameraMode] = useState<'third_person' | 'first_person'>('third_person');
+  const [hudTutActive, setHudTutActive] = useState(Boolean(tutorialMode));
+  const [hudTutStep, setHudTutStep] = useState(0);
+  const hudTutActiveRef = useRef(Boolean(tutorialMode));
+  useEffect(() => { hudTutActiveRef.current = hudTutActive; }, [hudTutActive]);
   const [hud, setHud] = useState<HudData | null>(null);
   const [displayCredits, setDisplayCredits] = useState(0);
-  const [rankUpBanner, setRankUpBanner] = useState<{ prev: RankInfo; next: RankInfo } | null>(null);
   const [results, setResults] = useState<{
     matchId: string;
     standings: MatchStanding[];
     credits: number;
     breakdown: { base: number; victory: number; performance: number };
-    ratingDelta: number;
-    prevRating: number;
-    nextRating: number;
     duration: number;
     winnerDesign: RobotDesign;
   } | null>(null);
@@ -220,39 +262,40 @@ export function ManualArenaView({
     const me = standings.find((s) => s.playerId === myPlayerId);
     const placement = me?.placement ?? standings.length;
     const isFFA = mode === 'ffa_4p' || mode === 'private_ffa';
+    const isBot = mode === 'bot';
     const baseReward = 75;
-    const victoryBonus = placement === 1 ? (isFFA ? 185 : 115) : placement === 2 ? 55 : 0;
-    const totalCredits = placement === 1 ? (isFFA ? 340 : 240) : placement === 2 ? 160 : 95;
+    const botTotal = botDifficulty ? getBotPreset(botDifficulty).creditReward : 120;
+    const totalCredits = isBot
+      ? (placement === 1 ? botTotal : 65)
+      : (placement === 1 ? (isFFA ? 340 : 240) : placement === 2 ? 160 : 95);
+    const victoryBonus = placement === 1 ? (isBot ? Math.max(0, botTotal - 95) : isFFA ? 185 : 115) : placement === 2 && !isBot ? 55 : 0;
     const performanceBonus = Math.max(0, totalCredits - baseReward - victoryBonus);
-    const ratingDelta = mode === 'ranked_1v1' ? (placement === 1 ? 26 : -16) : 0;
-    const prevRating = frozenRatingRef.current;
-    const nextRating = Math.max(800, prevRating + ratingDelta);
     const winnerId = standings[0]?.playerId;
     const winnerRoster = online?.roster.find((r) => r.id === winnerId);
-    const winnerDesign = winnerRoster?.design ?? activeDesignSnap;
+    const winnerDesign = isBot && winnerId !== myPlayerId && botDifficulty
+      ? getBotPreset(botDifficulty).design
+      : (winnerRoster?.design ?? activeDesignSnap);
 
     if (placement === 1) soundEngine.victory();
     else soundEngine.defeat();
 
     setPaused(false);
+    setHudTutActive(false);
     setDisplayCredits(0);
     setResults({
       matchId: effectiveMatchId,
       standings: [...standings],
       credits: totalCredits,
       breakdown: { base: baseReward, victory: victoryBonus, performance: performanceBonus },
-      ratingDelta,
-      prevRating,
-      nextRating,
       duration: elapsed,
       winnerDesign
     });
     // Call progression callback exactly once (outside any React state updater!)
-    onFinishedRef.current(effectiveMatchId, standings, totalCredits, ratingDelta, elapsed);
+    onFinishedRef.current(effectiveMatchId, standings, totalCredits, 0, elapsed);
     lifecycleRef.current = 'RESULTS_ACKNOWLEDGED';
   };
 
-  // Visual-only animated credit counter (0 -> results.credits, zero re-awards!) + Rank-Up trigger!
+  // Visual-only animated credit counter (0 -> results.credits, zero re-awards!)
   useEffect(() => {
     if (!results) return;
     let raf = 0;
@@ -271,17 +314,6 @@ export function ManualArenaView({
       else setDisplayCredits(results.credits);
     };
     raf = requestAnimationFrame(tick);
-
-    // Trigger shatter-and-reveal Rank-Up ONLY once per genuine threshold crossing!
-    if (results.ratingDelta > 0 && !rankUpShownRef.current) {
-      const check = didRankUp(results.prevRating, results.nextRating);
-      const nextKey = `${check.next.tier.id}_${check.next.division || 'apex'}`;
-      if (check.rankedUp && nextKey !== frozenLastRankKeyRef.current) {
-        rankUpShownRef.current = true;
-        const tm = setTimeout(() => setRankUpBanner({ prev: check.prev, next: check.next }), 1450);
-        return () => { cancelAnimationFrame(raf); clearTimeout(tm); };
-      }
-    }
     return () => cancelAnimationFrame(raf);
   }, [results]);
 
@@ -442,8 +474,8 @@ export function ManualArenaView({
     const vfx = new CombatVfxSystem(scene, settings.graphicsQuality, settings.reducedEffects);
     preloadRobotParts().catch(() => {});
 
-    // Local practice sim OR online rigs (using frozen match-start snapshot!)
-    const sim = online ? null : new PracticeSimulation(activeDesignSnap, activeNameSnap, arenaId);
+    // Practice sim (solo dummies or predefined Bot duel) OR online rigs (using frozen match-start snapshot!)
+    const sim = online ? null : new PracticeSimulation(activeDesignSnap, activeNameSnap, arenaId, mode === 'bot' ? (botDifficulty ?? 'low') : undefined);
     practiceSimRef.current = sim;
     if (sim) aimRef.current.yaw = sim.player.facing;
 
@@ -664,7 +696,7 @@ export function ManualArenaView({
       lastNow = now;
       hitMarkerRef.current = Math.max(0, hitMarkerRef.current - dt);
 
-      const inp = pausedRef.current
+      const inp = pausedRef.current || hudTutActiveRef.current
         ? { forward: 0, strafe: 0, yaw: aimRef.current.yaw, pitch: aimRef.current.pitch, firePrimary: false, fireSecondary: false, jump: false, descend: false, boost: false, ability1: false, ability2: false, ability3: false, ability4: false }
         : readInput(dt);
 
@@ -678,8 +710,11 @@ export function ManualArenaView({
       let countdown = 0;
 
       if (sim) {
-        if (!pausedRef.current && lifecycleRef.current === 'IN_PROGRESS') sim.step(dt, inp);
+        if (!pausedRef.current && !hudTutActiveRef.current && lifecycleRef.current === 'IN_PROGRESS') sim.step(dt, inp);
         for (const ev of sim.consumeEvents()) spawnVfx(ev);
+        if (sim.finished && sim.standings && lifecycleRef.current === 'IN_PROGRESS') {
+          finalizeMatchOnce(sim.standings, sim.elapsed);
+        }
         myActor = sim.player;
         allActors = sim.getAllActors();
         projList = sim.projectiles;
@@ -1059,7 +1094,7 @@ export function ManualArenaView({
   const myId = online?.yourId ?? 'local_player';
 
   const requestLock = () => {
-    if (!paused && !results && lifecycleRef.current === 'IN_PROGRESS' && containerRef.current?.firstElementChild) {
+    if (!paused && !hudTutActive && !results && lifecycleRef.current === 'IN_PROGRESS' && containerRef.current?.firstElementChild) {
       try {
         const res = (containerRef.current.firstElementChild as HTMLElement).requestPointerLock?.() as unknown as Promise<void> | undefined;
         if (res && typeof res.catch === 'function') res.catch(() => {});
@@ -1141,7 +1176,7 @@ export function ManualArenaView({
           </div>
 
           {/* Right: Actual Top-Down Arena Minimap + Practice Controls + Combo Damage Circles */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 24, alignItems: 'flex-end' }}>
+          <div data-tutorial="hud-minimap" style={{ display: 'flex', flexDirection: 'column', gap: 24, alignItems: 'flex-end' }}>
             <ArenaMinimap
               arena={arena}
               actors={hud.actors}
@@ -1237,7 +1272,7 @@ export function ManualArenaView({
       {hud && !results && (
         <div style={{ position: 'absolute', bottom: 14, left: 14, right: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 14, pointerEvents: 'none' }}>
           {/* Pilot Vitals */}
-          <div className="mf-panel" style={{ padding: '10px 14px', width: 280 }}>
+          <div data-tutorial="hud-vitals" className="mf-panel" style={{ padding: '10px 14px', width: 280 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
               <span className="font-display" style={{ fontSize: 13, fontWeight: 700, color: '#7dd3fc' }}>{playerName}</span>
               <span className="font-mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{hud.speed.toFixed(1)} m/s</span>
@@ -1311,7 +1346,7 @@ export function ManualArenaView({
           </div>
 
           {/* Circular Weapons & Abilities with Radial Cooldown Timers & Hover Names! */}
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'flex-end' }}>
+          <div data-tutorial="hud-abilities" style={{ display: 'flex', gap: 12, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'flex-end' }}>
             {primaryPart && (() => {
               const pState = hud.partStates[primaryPart.uid];
               const pDead = Boolean(pState?.destroyed || pState?.disabled);
@@ -1537,7 +1572,7 @@ export function ManualArenaView({
                     </div>
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 12 }}>
-                    {mode === 'ranked_1v1' ? 'Ranked 1v1 (local rating)' : mode.replace('_', ' ').toUpperCase()} • {arena.name} • {results.duration.toFixed(1)}s • ID <span className="font-mono">{results.matchId}</span>
+                    {mode === 'bot' ? `Bot Duel (${(botDifficulty ?? 'low').toUpperCase()})` : mode.replace('_', ' ').toUpperCase()} • {arena.name} • {results.duration.toFixed(1)}s • ID <span className="font-mono">{results.matchId}</span>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
@@ -1558,7 +1593,7 @@ export function ManualArenaView({
                   </div>
 
                   <div className="mf-surface" style={{ padding: 12, marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: results.ratingDelta !== 0 ? '1.35fr 1fr' : '1.35fr 0.85fr', gap: 12, alignItems: 'center' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 0.85fr', gap: 12, alignItems: 'center' }}>
                       <div>
                         <div className="mf-section-label" style={{ fontSize: 9, marginBottom: 4 }}>CREDITS AWARDED</div>
                         <div className="font-mono" style={{ fontSize: 28, fontWeight: 800, color: '#fbbf24', textShadow: '0 0 18px rgba(251,191,36,0.45)' }}>
@@ -1575,15 +1610,6 @@ export function ManualArenaView({
                         <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, color: '#8cd8f5' }}>{myStanding?.damageDealt ?? 0} / {myStanding?.kills ?? 0}</div>
                       </div>
                     </div>
-
-                    {results.ratingDelta !== 0 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(148,163,184,0.18)', paddingTop: 10 }}>
-                        <RankBadge rating={results.nextRating} size={48} />
-                        <div style={{ flex: 1 }}>
-                          <AnimatedRankBar prevRating={results.prevRating} nextRating={results.nextRating} durationMs={1300} />
-                        </div>
-                      </div>
-                    )}
                   </div>
 
                   <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
@@ -1593,16 +1619,30 @@ export function ManualArenaView({
                 </div>
               </div>
             </div>
-            {rankUpBanner && (
-              <RankUpOverlay
-                prevInfo={rankUpBanner.prev}
-                nextInfo={rankUpBanner.next}
-                onDismiss={() => setRankUpBanner(null)}
-              />
-            )}
           </div>
         );
       })()}
+
+      {/* Paused First-Time Combat HUD Tutorial Overlay */}
+      {hudTutActive && !results && (
+        <TutorialOverlay
+          phaseLabel="Combat Guide (Paused)"
+          steps={HUD_TUTORIAL_STEPS}
+          stepIndex={hudTutStep}
+          onSkip={() => {
+            setHudTutActive(false);
+            onTutorialComplete?.();
+          }}
+          onNext={() => {
+            if (hudTutStep < HUD_TUTORIAL_STEPS.length - 1) {
+              setHudTutStep((s) => s + 1);
+            } else {
+              setHudTutActive(false);
+              onTutorialComplete?.();
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

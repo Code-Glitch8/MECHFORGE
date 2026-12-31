@@ -4,7 +4,7 @@ import { getArena } from '../game/arenas';
 import { animateRobotRig, buildRobotRig, disposeObject, preloadRobotParts, subscribeRobotPartsReady, type RobotRig } from '../game/meshFactory';
 import type { ArenaId, RobotDesign } from '../game/types';
 
-export type CarouselModeId = 'quick_1v1' | 'ranked_1v1' | 'ffa_4p' | 'private' | 'practice';
+export type CarouselModeId = 'quick_1v1' | 'ffa_4p' | 'private' | 'practice';
 
 interface BattleModeSceneProps {
   mode: CarouselModeId;
@@ -152,22 +152,7 @@ export function BattleModeScene({ mode, privateMode, arenaId, activeRobot }: Bat
       const arena = getArena(aid);
 
       // Update environment color & lighting mood per mode
-      if (m === 'ranked_1v1') {
-        scene.background = new THREE.Color('#070a12');
-        fog.color.set('#070a12');
-        fog.density = 0.028;
-        keyLight.color.set('#ffd28c');
-        keyLight.intensity = 2.6;
-        hemi.intensity = 0.58;
-        rimL.color.set('#38bdf8');
-        rimL.intensity = 58;
-        rimR.color.set('#ff6b2b');
-        rimR.intensity = 62;
-        ringMat.color.set('#fbbf24');
-        pMatPts.color.set('#fbbf24');
-        pMatPts.opacity = 0.85;
-        floorMat.color.set('#141822');
-      } else if (m === 'ffa_4p') {
+      if (m === 'ffa_4p') {
         scene.background = new THREE.Color('#131320');
         fog.color.set('#131320');
         fog.density = 0.019;
@@ -255,15 +240,15 @@ export function BattleModeScene({ mode, privateMode, arenaId, activeRobot }: Bat
           activeRigs.push({ rig, pose });
         });
       } else {
-        // 1v1 Duel face-off (Quick 1v1, Ranked 1v1, Private 1v1)
-        const pose = m === 'ranked_1v1' ? 'aggressive' : m === 'private' ? 'lobby' : 'combat_ready';
+        // 1v1 Duel face-off (Quick 1v1, Private 1v1)
+        const pose = m === 'private' ? 'lobby' : 'combat_ready';
         const pRig = buildRobotRig(bot);
         pRig.root.position.set(-4.1, 0, 0.2);
         pRig.root.rotation.y = Math.PI * 0.48;
         rigGroup.add(pRig.root);
         activeRigs.push({ rig: pRig, pose });
 
-        const rRig = buildRobotRig(makeRivalDesign(bot, m === 'ranked_1v1' ? 0 : 1));
+        const rRig = buildRobotRig(makeRivalDesign(bot, 1));
         rRig.root.position.set(4.1, 0, -0.2);
         rRig.root.rotation.y = -Math.PI * 0.48;
         rigGroup.add(rRig.root);
@@ -307,9 +292,6 @@ export function BattleModeScene({ mode, privateMode, arenaId, activeRobot }: Bat
       } else if (m === 'ffa_4p' || (m === 'private' && pm === 'private_ffa')) {
         targetCamPos.set(Math.sin(t * 0.16) * 5.2, 6.8, 16.5);
         targetLook.set(0, 2.0, 0.2);
-      } else if (m === 'ranked_1v1') {
-        targetCamPos.set(Math.sin(t * 0.22) * 3.8, 3.4, 12.6);
-        targetLook.set(0, 2.55, 0);
       } else {
         targetCamPos.set(Math.sin(t * 0.18) * 4.6, 4.1, 13.8);
         targetLook.set(0, 2.45, 0);
@@ -324,7 +306,7 @@ export function BattleModeScene({ mode, privateMode, arenaId, activeRobot }: Bat
       // Drift particles gently upward
       const arr = pGeo.attributes.position.array as Float32Array;
       for (let i = 0; i < pCount; i++) {
-        arr[i * 3 + 1] += dt * (m === 'ranked_1v1' ? 1.05 : 0.48);
+        arr[i * 3 + 1] += dt * 0.48;
         if (arr[i * 3 + 1] > 12) arr[i * 3 + 1] = 0.2;
       }
       pGeo.attributes.position.needsUpdate = true;

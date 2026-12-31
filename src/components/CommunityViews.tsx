@@ -3,7 +3,7 @@ import { soundEngine } from '../game/audio';
 import { COMPONENTS } from '../game/catalog';
 import { exportEncryptedBackup, importEncryptedBackup } from '../game/cryptoStore';
 import { BUILTIN_BLUEPRINTS } from '../game/presets';
-import { computeRobotStats, defaultKeyBindings, exportBlueprintString, formatKeyCode, getLocalRankLabel, importBlueprintString } from '../game/stats';
+import { computeRobotStats, defaultKeyBindings, exportBlueprintString, formatKeyCode, importBlueprintString } from '../game/stats';
 import type { BlueprintEntry, KeyBindings, LocalFriend, PlayerProfile, RobotDesign } from '../game/types';
 import {
   Award,
@@ -14,15 +14,14 @@ import {
   Lock,
   Settings,
   ShieldCheck,
+  Sparkles,
   Trash2,
-  Trophy,
   Upload,
   User,
   UserPlus,
   Users,
   X
 } from 'lucide-react';
-import { RankBadge } from './RankBadge';
 import { RobotViewport } from './RobotViewport';
 
 // =========================================================================
@@ -51,7 +50,7 @@ export function BlueprintsView({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h1 className="font-display" style={{ fontSize: 28, fontWeight: 700, letterSpacing: '0.1em' }}>BLUEPRINTS</h1>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Stored locally in your encrypted profile. Export JSON files to share builds.</div>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Save, organize, and export JSON builds to share your custom mechs.</div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className={`mf-btn mf-btn-sm ${tab === 'templates' ? 'mf-btn-primary' : ''}`} onClick={() => setTab('templates')}>Built-In Templates</button>
@@ -150,77 +149,7 @@ export function BlueprintsView({
 }
 
 // =========================================================================
-// RANKINGS VIEW (Honest Local Career Stats & Player-Reported Rating)
-// =========================================================================
-export function RankingsView({ profile }: { profile: PlayerProfile }) {
-  const wr = profile.matchesPlayed > 0 ? Math.round((profile.wins / profile.matchesPlayed) * 100) : 0;
-  return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: 20, maxWidth: 1120, margin: '0 auto' }}>
-      <div style={{ marginBottom: 16 }}>
-        <h1 className="font-display" style={{ fontSize: 28, fontWeight: 700, letterSpacing: '0.1em', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Trophy size={24} color="#e5be4f" /> LOCAL CAREER & RATING
-        </h1>
-        <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
-          Stored locally in encrypted browser storage. Ratings are player-reported for Ranked 1v1 matchmaking and are <b>not</b> independently verified global rankings.
-        </p>
-      </div>
-
-      <div className="mf-panel" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
-        <RankBadge rating={profile.localRating} size={64} showLabel />
-        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-          Climb from <b>Prototype</b> → <b>Bronze</b> → <b>Steel</b> → <b>Cobalt</b> → <b>Titanium</b> → <b>Apex</b> in Ranked 1v1 matches (local profile rating).
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 18 }}>
-        {[
-          ['Local Rating', `${profile.localRating}`, getLocalRankLabel(profile.localRating)],
-          ['Matches Played', `${profile.matchesPlayed}`, `${profile.wins}W / ${profile.losses}L`],
-          ['Win Rate', `${wr}%`, `${profile.ffaWins} FFA Victories`],
-          ['Combat Output', `${profile.totalKills} KO`, `${Math.round(profile.totalDamage)} DMG Total`]
-        ].map(([lbl, val, sub]) => (
-          <div key={lbl} className="mf-panel" style={{ padding: 16 }}>
-            <div className="mf-section-label" style={{ fontSize: 10 }}>{lbl}</div>
-            <div className="font-mono" style={{ fontSize: 24, fontWeight: 700, color: '#ffb83d', marginTop: 4 }}>{val}</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{sub}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="mf-panel" style={{ padding: 16 }}>
-        <div className="mf-section-label" style={{ marginBottom: 10 }}>Robot Performance (Local)</div>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-          <thead>
-            <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontSize: 11, textTransform: 'uppercase' }}>
-              <th style={{ padding: 10 }}>Robot</th>
-              <th style={{ padding: 10 }}>Archetype</th>
-              <th style={{ padding: 10 }}>W / L</th>
-              <th style={{ padding: 10 }}>DPS Est</th>
-              <th style={{ padding: 10 }}>EHP</th>
-            </tr>
-          </thead>
-          <tbody>
-            {profile.robots.map((r) => {
-              const st = computeRobotStats(r);
-              return (
-                <tr key={r.id} style={{ borderTop: '1px solid var(--border-subtle)' }}>
-                  <td style={{ padding: 10, fontWeight: 700 }}>{r.name}</td>
-                  <td style={{ padding: 10 }}><span className="mf-badge mf-rarity-rare">{st.archetype}</span></td>
-                  <td className="font-mono" style={{ padding: 10 }}>{r.wins ?? 0} / {r.losses ?? 0}</td>
-                  <td className="font-mono" style={{ padding: 10 }}>{st.dpsEstimate}</td>
-                  <td className="font-mono" style={{ padding: 10 }}>{st.effectiveHp}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-// =========================================================================
-// FRIENDS VIEW (Local Saved Friends + Private Room Codes)
+// FRIENDS VIEW
 // =========================================================================
 export function FriendsView({
   profile,
@@ -243,10 +172,10 @@ export function FriendsView({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h1 className="font-display" style={{ fontSize: 28, fontWeight: 700, letterSpacing: '0.1em', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Users size={24} color="#48b89f" /> FRIENDS (LOCAL LIST)
+            <Users size={24} color="#48b89f" /> FRIENDS
           </h1>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-            No global account directory is stored. Save friend callsigns locally and connect using temporary Private Room invitation codes (`MF-XXXX`).
+            Save friend callsigns and connect directly using Private Room invitation codes (`MF-XXXX`).
           </div>
         </div>
         <button className="mf-btn mf-btn-primary" onClick={onGoToPrivateRoom}>Open Private Room (1v1 / FFA)</button>
@@ -262,7 +191,7 @@ export function FriendsView({
             onAddFriend({ id: `fr_${Date.now().toString(36)}`, name: nameInput.trim().slice(0, 22), note: noteInput.trim().slice(0, 60), addedAt: Date.now() });
             setNameInput('');
             setNoteInput('');
-            onToast('Friend saved to local roster.', 'ok');
+            onToast('Friend added.', 'ok');
           }}
         >
           <UserPlus size={14} /> Add Friend
@@ -271,14 +200,14 @@ export function FriendsView({
 
       <div className="mf-panel" style={{ padding: 16 }}>
         {profile.friends.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Your local friend list is empty. Create a Private Room code in Battle to invite anyone directly!</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No friends added yet. Create a Private Room code in Battle to invite someone directly!</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {profile.friends.map((f) => (
               <div key={f.id} className="mf-surface" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <b className="font-display" style={{ fontSize: 15 }}>{f.name}</b>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.note || 'Saved locally'}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.note || 'Friend'}</div>
                 </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="mf-btn mf-btn-sm mf-btn-cyan" onClick={onGoToPrivateRoom}>Create Invite Code</button>
@@ -325,33 +254,22 @@ export function ProfileView({
           <div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input className="mf-input font-display" style={{ fontSize: 19, fontWeight: 700, width: 210, padding: '4px 10px' }} value={nameDraft} maxLength={22} onChange={(e) => setNameDraft(e.target.value)} />
-              <button className="mf-btn mf-btn-sm mf-btn-primary" onClick={() => { onUpdateProfile({ ...profile, username: nameDraft.trim() || profile.username }); onToast('Username updated locally.', 'ok'); }}>Save</button>
+              <button className="mf-btn mf-btn-sm mf-btn-primary" onClick={() => { onUpdateProfile({ ...profile, username: nameDraft.trim() || profile.username }); onToast('Callsign updated.', 'ok'); }}>Save</button>
             </div>
             <div className="font-mono" style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
               PROFILE ID: {profile.profileId}
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <RankBadge rating={profile.localRating} size={56} />
-          <div style={{ textAlign: 'right' }}>
-            <span className="mf-badge mf-tag-ok"><ShieldCheck size={12} /> ENCRYPTED LOCAL PROFILE</span>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{getLocalRankLabel(profile.localRating)}</div>
-          </div>
-        </div>
-      </div>
-
-      <div className="mf-panel" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
-        <RankBadge rating={profile.localRating} size={64} showLabel />
-        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-          Climb from <b>Prototype</b> → <b>Bronze</b> → <b>Steel</b> → <b>Cobalt</b> → <b>Titanium</b> → <b>Apex</b> in Ranked 1v1 matches (local profile rating).
+        <div style={{ textAlign: 'right' }}>
+          <span className="mf-badge mf-tag-ok"><ShieldCheck size={12} /> PILOT PROFILE</span>
         </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 18 }}>
         {[
           ['Credits', `${profile.credits} CR`, '#f2c057'],
-          ['Local Rating', `${profile.localRating}`, '#8cd8f5'],
+          ['Victories', `${profile.wins} W`, '#8cd8f5'],
           ['Modules Unlocked', `${profile.unlockedParts.length} / ${COMPONENTS.length}`, '#e69d1e'],
           ['Matches / Kills', `${profile.matchesPlayed} / ${profile.totalKills}`, '#67d9a3']
         ].map(([k, v, c]) => (
@@ -369,7 +287,7 @@ export function ProfileView({
             <KeyRound size={17} color="#e69d1e" /> Encrypted Recovery Backup
           </div>
           <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            Local encryption protects saved data against casual exposure, not device owners modifying browser storage. Clearing browser data deletes local progress unless you export a backup.
+            Export a passphrase-protected backup to restore your profile anytime or move your progress to another browser.
           </p>
 
           <div className="mf-surface" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -464,11 +382,13 @@ export function SettingsView({
   profile,
   onUpdateProfile,
   onResetProfile,
+  onReplayTutorial,
   onToast
 }: {
   profile: PlayerProfile;
   onUpdateProfile: (p: PlayerProfile) => void;
   onResetProfile: () => void;
+  onReplayTutorial?: () => void;
   onToast: (msg: string, tone?: 'ok' | 'danger' | 'cyan') => void;
 }) {
   const s = profile.settings;
@@ -554,16 +474,21 @@ export function SettingsView({
           </div>
         </div>
 
-        <div style={{ paddingTop: 12, borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ paddingTop: 12, borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          {onReplayTutorial ? (
+            <button className="mf-btn mf-btn-cyan" onClick={onReplayTutorial}>
+              <Sparkles size={14} /> Replay Tutorial
+            </button>
+          ) : <span />}
           <button
             className="mf-btn mf-btn-danger"
             onClick={() => {
-              if (window.confirm('Delete your encrypted local profile and start fresh?')) {
+              if (window.confirm('Delete your profile and start fresh?')) {
                 onResetProfile();
               }
             }}
           >
-            Delete Local Profile
+            Delete Profile
           </button>
         </div>
       </div>

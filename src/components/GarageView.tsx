@@ -1007,7 +1007,7 @@ export function GarageView({
         }}
       >
         {/* 6 Simple Understandable Stat Bars */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(90px, 128px))', gap: 14, flex: 1 }}>
+        <div data-tutorial="garage-bars" style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(90px, 128px))', gap: 14, flex: 1 }}>
           {simpleBars.map((b) => (
             <div key={b.key} title={b.tip}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, marginBottom: 3 }}>
@@ -1022,7 +1022,7 @@ export function GarageView({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className={`mf-badge ${stats.isValid ? 'mf-tag-ok' : 'mf-tag-danger'}`} style={{ padding: '6px 10px' }}>
+          <span data-tutorial="garage-valid" className={`mf-badge ${stats.isValid ? 'mf-tag-ok' : 'mf-tag-danger'}`} style={{ padding: '6px 10px' }}>
             {stats.isValid ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />}
             {stats.isValid ? `VALID • ${stats.totalMass}/${stats.maxMass}t` : 'FIX WARNINGS'}
           </span>

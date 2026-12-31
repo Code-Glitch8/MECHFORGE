@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ARENAS } from '../game/arenas';
 import { soundEngine } from '../game/audio';
+import { BOT_DIFFICULTY_ORDER, getBotPreset } from '../game/bots';
 import { getComponent } from '../game/catalog';
 import { getWsUrl } from '../game/cryptoStore';
-import { getRankInfo } from '../game/ranks';
 import { computeRobotStats, ensureAbilitySlots, getTuningVal } from '../game/stats';
-import type { ArenaId, MatchMode, PlayerProfile, RobotDesign } from '../game/types';
+import type { ArenaId, BotDifficulty, MatchMode, PlayerProfile, RobotDesign } from '../game/types';
 import {
   AlertTriangle,
+  Bot,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -16,18 +17,18 @@ import {
   MapPin,
   Radio,
   Swords,
-  Trophy,
   Users,
   X
 } from 'lucide-react';
 import { BattleModeScene, type CarouselModeId } from './BattleModeScene';
 import type { OnlineMatchSession } from './ManualArenaView';
-import { AnimatedRankBar, RankBadge } from './RankBadge';
 
 export interface LaunchManualMatch {
   matchId: string;
   mode: MatchMode;
   arenaId: ArenaId;
+  botDifficulty?: BotDifficulty;
+  tutorialMode?: boolean;
   online?: OnlineMatchSession | null;
 }
 
@@ -145,25 +146,16 @@ const MODE_LIST: {
     id: 'quick_1v1',
     title: 'QUICK DUEL',
     subtitle: '1v1',
-    tag: 'UNRANKED',
+    tag: 'VERSUS',
     accent: '#e69d1e',
-    desc: 'Direct head-to-head mech duel against an available rival. Zero rating risk.',
+    desc: 'Direct head-to-head mech duel against another pilot.',
     icon: Swords
-  },
-  {
-    id: 'ranked_1v1',
-    title: 'RANKED 1v1',
-    subtitle: 'COMPETITIVE',
-    tag: 'RANKED • LOCAL',
-    accent: '#38bdf8',
-    desc: 'Serious competitive 1v1 ladder climbing local divisions from Prototype to Apex.',
-    icon: Trophy
   },
   {
     id: 'ffa_4p',
     title: 'FREE FOR ALL',
     subtitle: '1v1v1v1',
-    tag: 'UNRANKED',
+    tag: '4-PLAYER',
     accent: '#f07148',
     desc: 'Four-player chaotic arena brawl. No teams — last surviving mech takes first.',
     icon: Users
@@ -180,10 +172,10 @@ const MODE_LIST: {
   {
     id: 'practice',
     title: 'PRACTICE MODE',
-    subtitle: 'SOLO BAY',
+    subtitle: 'TRAINING & BOTS',
     tag: 'TRAINING',
     accent: '#e5be4f',
-    desc: 'Test speed, smooth flight ceilings, abilities, bomb arcs, and armor dummies.',
+    desc: 'Train solo against armor dummies or duel a predefined Bot from Low to High difficulty.',
     icon: Crosshair
   }
 ];
@@ -197,17 +189,18 @@ export function BattleHubView({
 }: BattleHubViewProps) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [selectedArena, setSelectedArena] = useState<ArenaId>('cinder_basin');
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('low');
   const [privateMode, setPrivateMode] = useState<'private_1v1' | 'private_ffa'>('private_1v1');
   const [durationSec, setDurationSec] = useState(150);
   const [joinCode, setJoinCode] = useState('');
   const [room, setRoom] = useState<RoomState | null>(null);
-  const [queueInfo, setQueueInfo] = useState<{ mode: 'quick_1v1' | 'ranked_1v1' | 'ffa_4p'; count: number; needed: number } | null>(null);
+  const [queueInfo, setQueueInfo] = useState<{ mode: 'quick_1v1' | 'ffa_4p'; count: number; needed: number } | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const handedOffRef = useRef(false);
 
   const stats = useMemo(() => computeRobotStats(activeRobot), [activeRobot]);
-  const rankInfo = useMemo(() => getRankInfo(profile.localRating), [profile.localRating]);
+  const botPreset = useMemo(() => getBotPreset(botDifficulty), [botDifficulty]);
   const currentMode = MODE_LIST[selectedIdx];
   const prevIdx = (selectedIdx - 1 + MODE_LIST.length) % MODE_LIST.length;
   const nextIdx = (selectedIdx + 1) % MODE_LIST.length;
@@ -285,7 +278,7 @@ export function BattleHubView({
     return true;
   };
 
-  const joinQueue = (mode: 'quick_1v1' | 'ranked_1v1' | 'ffa_4p') => {
+  const joinQueue = (mode: 'quick_1v1' | 'ffa_4p') => {
     if (!guardReady()) return;
     if (!wsConnected || !wsRef.current || wsRef.current.readyState !== 1) {
       onToast('Live matchmaking server is unavailable here. Use Practice Mode to pilot now!', 'danger');
@@ -299,7 +292,6 @@ export function BattleHubView({
       name: profile.username,
       design: activeRobot,
       summaryStats: buildSummaryStats(activeRobot),
-      rating: profile.localRating,
       arenaId: selectedArena
     }));
   };
@@ -470,28 +462,6 @@ export function BattleHubView({
                 </button>
               )}
 
-              {currentMode.id === 'ranked_1v1' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: 280 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <RankBadge rating={profile.localRating} size={46} />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 12, fontWeight: 800, color: rankInfo.tier.accent }}>{rankInfo.fullLabel.toUpperCase()}</div>
-                      <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                        {profile.localRating} RP • {profile.wins}W / {profile.losses}L
-                      </div>
-                    </div>
-                  </div>
-                  <AnimatedRankBar prevRating={profile.localRating} nextRating={profile.localRating} showDelta={false} durationMs={300} />
-                  <button
-                    className="mf-btn mf-btn-cyan"
-                    style={{ padding: '11px 22px', fontSize: 13.5, fontWeight: 800, letterSpacing: '0.12em', width: '100%' }}
-                    onClick={() => joinQueue('ranked_1v1')}
-                  >
-                    <Trophy size={15} /> QUEUE RANKED
-                  </button>
-                </div>
-              )}
-
               {currentMode.id === 'ffa_4p' && (
                 <button
                   className="mf-btn mf-btn-primary"
@@ -537,21 +507,65 @@ export function BattleHubView({
               )}
 
               {currentMode.id === 'practice' && (
-                <button
-                  className="mf-btn mf-btn-primary"
-                  style={{ padding: '12px 26px', fontSize: 13.5, fontWeight: 800, letterSpacing: '0.1em', minWidth: 215 }}
-                  onClick={() => {
-                    if (!guardReady()) return;
-                    soundEngine.click();
-                    onStartMatch({
-                      matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-                      mode: 'practice',
-                      arenaId: selectedArena
-                    });
-                  }}
-                >
-                  <Crosshair size={16} /> ENTER TRAINING ARENA
-                </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: 270 }}>
+                  <button
+                    className="mf-btn mf-btn-primary"
+                    style={{ padding: '10px 20px', fontSize: 13, fontWeight: 800, letterSpacing: '0.1em', width: '100%' }}
+                    onClick={() => {
+                      if (!guardReady()) return;
+                      soundEngine.click();
+                      onStartMatch({
+                        matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+                        mode: 'practice',
+                        arenaId: selectedArena
+                      });
+                    }}
+                  >
+                    <Crosshair size={15} /> ENTER TRAINING ARENA
+                  </button>
+                  <button
+                    className="mf-btn mf-btn-cyan"
+                    style={{ padding: '10px 20px', fontSize: 13, fontWeight: 800, letterSpacing: '0.1em', width: '100%', borderColor: botPreset.badgeColor }}
+                    onClick={() => {
+                      if (!guardReady()) return;
+                      soundEngine.click();
+                      onStartMatch({
+                        matchId: `bot_${botDifficulty}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                        mode: 'bot',
+                        arenaId: selectedArena,
+                        botDifficulty
+                      });
+                    }}
+                  >
+                    <Bot size={15} /> PLAY BOT — {botPreset.name}
+                  </button>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 5 }}>
+                    {BOT_DIFFICULTY_ORDER.map((diff) => {
+                      const p = getBotPreset(diff);
+                      const active = botDifficulty === diff;
+                      return (
+                        <button
+                          key={diff}
+                          className="mf-btn mf-btn-sm"
+                          onClick={() => { setBotDifficulty(diff); soundEngine.click(); }}
+                          style={{
+                            borderColor: active ? p.badgeColor : 'rgba(148,163,184,0.28)',
+                            background: active ? `${p.badgeColor}26` : 'rgba(12,18,28,0.8)',
+                            color: active ? p.badgeColor : '#94a3b8',
+                            fontWeight: 800,
+                            textTransform: 'uppercase',
+                            fontSize: 10.5
+                          }}
+                        >
+                          {diff}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ fontSize: 10.5, color: '#cbd5e1', textAlign: 'center', lineHeight: 1.3 }}>
+                    <b style={{ color: botPreset.badgeColor }}>{botPreset.title}:</b> {botPreset.description}
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -631,7 +645,7 @@ export function BattleHubView({
 
           <div className="mf-panel" style={{ padding: 16 }}>
             <div className="font-display" style={{ fontSize: 15, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-              <History size={15} color="var(--text-muted)" /> Local Match History
+              <History size={15} color="var(--text-muted)" /> Match History
             </div>
             {profile.matchHistory.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>No completed matches yet. Enter Practice or Queue 1v1/FFA!</div>
@@ -659,11 +673,10 @@ export function BattleHubView({
           <div className="mf-modal" style={{ maxWidth: 420, textAlign: 'center' }}>
             <Radio size={34} color="#e69d1e" style={{ marginBottom: 8 }} />
             <h3 className="font-display" style={{ fontSize: 22, fontWeight: 700 }}>
-              {queueInfo.mode === 'ffa_4p' ? '1v1v1v1 FFA QUEUE' : queueInfo.mode === 'ranked_1v1' ? 'RANKED 1v1 QUEUE' : 'QUICK 1v1 QUEUE'}
+              {queueInfo.mode === 'ffa_4p' ? '1v1v1v1 FFA QUEUE' : 'QUICK 1v1 QUEUE'}
             </h3>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '8px 0 16px' }}>
               Players in queue: <b>{queueInfo.count} / {queueInfo.needed}</b>
-              {queueInfo.mode === 'ranked_1v1' && <><br />Searching near local rating {profile.localRating} (range widens gradually)</>}
             </p>
             <button
               className="mf-btn mf-btn-danger"

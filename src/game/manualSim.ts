@@ -14,16 +14,19 @@
 import { getAbilityAnimSpec } from './abilityAnims';
 import { getArena } from './arenas';
 import { getWeaponAnimProfile, MECH_BALANCE } from './balance';
+import { getBotPreset, type BotPreset } from './bots';
 import { getComponent } from './catalog';
 import { computeRobotStats, ensureAbilitySlots, getTuningVal } from './stats';
 import type {
   AbilityDef,
   ArenaDef,
   ArenaId,
+  BotDifficulty,
   ComponentDef,
   HitZoneId,
   InstalledPart,
   LimbRuntimeState,
+  MatchStanding,
   PartDamageState,
   PartRuntimeState,
   RobotDesign,
@@ -105,6 +108,8 @@ export interface CombatActor {
   stats: RobotStats;
   color: string;
   isDummy?: boolean;
+  isBot?: boolean;
+  botDmgMult?: number;
   x: number;
   y: number;
   z: number;
@@ -331,6 +336,10 @@ export class PracticeSimulation {
   public arena: ArenaDef;
   public player: CombatActor;
   public dummies: CombatActor[] = [];
+  public botPreset: BotPreset | null = null;
+  public botActor: CombatActor | null = null;
+  public finished = false;
+  public standings: MatchStanding[] | null = null;
   public projectiles: CombatProjectile[] = [];
   public fields: CombatField[] = [];
   public events: CombatEvent[] = [];
@@ -338,11 +347,30 @@ export class PracticeSimulation {
   public rotorAngles: Record<string, number> = {};
   public elapsed = 0;
   private nextId = 1;
+  private botStrafeSign = 1;
+  private botDecisionTimer = 0;
 
-  constructor(playerDesign: RobotDesign, playerName: string, arenaId: ArenaId) {
+  constructor(playerDesign: RobotDesign, playerName: string, arenaId: ArenaId, botDifficulty?: BotDifficulty) {
     this.arena = getArena(arenaId);
     const sp = this.arena.spawns[0];
     this.player = createActor('local_player', playerName, playerDesign, '#38bdf8', sp.x, sp.y, sp.z, sp.facing);
+
+    if (botDifficulty) {
+      const preset = getBotPreset(botDifficulty);
+      this.botPreset = preset;
+      const bsp = this.arena.spawns[1];
+      const botColor = preset.badgeColor;
+      const bot = createActor(preset.id, preset.name, JSON.parse(JSON.stringify(preset.design)), botColor, bsp.x, bsp.y, bsp.z, bsp.facing);
+      bot.isBot = true;
+      bot.botDmgMult = preset.dmgMult;
+      bot.maxHp = Math.round(bot.maxHp * preset.hpMult);
+      bot.hp = bot.maxHp;
+      bot.maxShield = Math.round(bot.maxShield * preset.hpMult);
+      bot.shield = bot.maxShield;
+      bot.spawnProtect = 1.6;
+      this.botActor = bot;
+      return;
+    }
 
     const dummyTargets: [number, number, string, string][] = [
       [0, -21, 'TARGET-A (Armor Dummy)', '#e69d1e'],
@@ -368,6 +396,7 @@ export class PracticeSimulation {
   }
 
   public getAllActors(): CombatActor[] {
+    if (this.botActor) return [this.player, this.botActor];
     return [this.player, ...this.dummies];
   }
 
@@ -377,29 +406,93 @@ export class PracticeSimulation {
     return out;
   }
 
+  private computeBotInput(bot: CombatActor, target: CombatActor, preset: BotPreset, dt: number): PlayerInputState {
+    this.botDecisionTimer -= dt;
+    if (this.botDecisionTimer <= 0) {
+      this.botDecisionTimer = 0.8 + Math.random() * 1.4;
+      if (Math.random() < 0.6) this.botStrafeSign = -this.botStrafeSign;
+    }
+
+    const dx = target.x - bot.x;
+    const dy = (target.y + 2.5) - (bot.y + 2.8);
+    const dz = target.z - bot.z;
+    const dist = Math.hypot(dx, dz) || 0.01;
+    const jitter = (Math.random() - 0.5) * preset.aimSpreadRad * 2;
+    const yaw = Math.atan2(dx, dz) + jitter;
+    const pitch = clamp(Math.atan2(dy, dist) + jitter * 0.4, -0.9, 0.9);
+
+    let forward = 0;
+    if (dist > preset.preferredDist + 4) forward = 1;
+    else if (dist < preset.preferredDist - 5) forward = -0.65;
+
+    const strafe = this.botStrafeSign * preset.dodgeStrength;
+    const canFire = dist < preset.fireRange && !bot.overheated && bot.heat < (preset.difficulty === 'high' ? 88 : 74);
+    const wantPrimary = canFire && Math.random() < preset.fireChancePerSec * dt * 5.0;
+    const wantSecondary = canFire && dist < preset.fireRange * 0.9 && Math.random() < preset.fireChancePerSec * dt * 3.0;
+    const wantJump = preset.usesFlight
+      ? (bot.y < target.y + 4 || (bot.y < 14 && Math.random() < preset.jumpChancePerSec * dt * 4))
+      : Math.random() < preset.jumpChancePerSec * dt;
+    const wantDescend = preset.usesFlight && bot.y > target.y + 12;
+    const wantBoost = preset.difficulty !== 'low' && dist > preset.preferredDist + 8 && bot.energy > 45;
+
+    const abRoll = Math.random();
+    const fireAb = abRoll < preset.abilityChancePerSec * dt;
+
+    return {
+      forward,
+      strafe,
+      yaw,
+      pitch,
+      firePrimary: wantPrimary,
+      fireSecondary: wantSecondary,
+      jump: wantJump,
+      descend: wantDescend,
+      boost: wantBoost,
+      ability1: fireAb && Math.random() < 0.45,
+      ability2: fireAb && Math.random() < 0.35,
+      ability3: fireAb && Math.random() < 0.35,
+      ability4: fireAb && Math.random() < 0.3
+    };
+  }
+
   public resetPractice() {
     const sp = this.arena.spawns[0];
-    const fresh = createActor('local_player', this.player.name, this.player.design, this.player.color, sp.x, sp.y, sp.z, sp.facing);
-    this.player = fresh;
-    this.dummies.forEach((d, i) => {
-      const dx = i === 0 ? 0 : i === 1 ? 16 : -16;
-      const dz = i === 0 ? -21 : i === 1 ? 0 : 14;
-      const spawnY = Math.max(0, sampleSupportHeight(dx, dz, 10, this.arena));
-      const freshD = createActor(d.id, d.name, d.design, d.color, dx, spawnY, dz, 0);
-      freshD.isDummy = true;
-      freshD.maxHp = i === 0 ? 1200 : 820;
-      freshD.hp = freshD.maxHp;
-      freshD.maxShield = i === 2 ? 320 : 0;
-      freshD.shield = freshD.maxShield;
-      freshD.spawnProtect = 0;
-      this.dummies[i] = freshD;
-    });
+    this.player = createActor('local_player', this.player.name, this.player.design, this.player.color, sp.x, sp.y, sp.z, sp.facing);
+    this.finished = false;
+    this.standings = null;
+    if (this.botPreset) {
+      const bsp = this.arena.spawns[1];
+      const bot = createActor(this.botPreset.id, this.botPreset.name, JSON.parse(JSON.stringify(this.botPreset.design)), this.botPreset.badgeColor, bsp.x, bsp.y, bsp.z, bsp.facing);
+      bot.isBot = true;
+      bot.botDmgMult = this.botPreset.dmgMult;
+      bot.maxHp = Math.round(bot.maxHp * this.botPreset.hpMult);
+      bot.hp = bot.maxHp;
+      bot.maxShield = Math.round(bot.maxShield * this.botPreset.hpMult);
+      bot.shield = bot.maxShield;
+      bot.spawnProtect = 1.6;
+      this.botActor = bot;
+    } else {
+      this.dummies.forEach((d, i) => {
+        const dx = i === 0 ? 0 : i === 1 ? 16 : -16;
+        const dz = i === 0 ? -21 : i === 1 ? 0 : 14;
+        const spawnY = Math.max(0, sampleSupportHeight(dx, dz, 10, this.arena));
+        const freshD = createActor(d.id, d.name, d.design, d.color, dx, spawnY, dz, 0);
+        freshD.isDummy = true;
+        freshD.maxHp = i === 0 ? 1200 : 820;
+        freshD.hp = freshD.maxHp;
+        freshD.maxShield = i === 2 ? 320 : 0;
+        freshD.shield = freshD.maxShield;
+        freshD.spawnProtect = 0;
+        this.dummies[i] = freshD;
+      });
+    }
     this.projectiles = [];
     this.fields = [];
     this.events = [];
   }
 
   public step(dt: number, input: PlayerInputState) {
+    if (this.finished) return;
     this.elapsed += dt;
 
     for (const hz of this.arena.hazards) {
@@ -433,6 +526,23 @@ export class PracticeSimulation {
       () => this.nextId++,
       this.rotorAngles
     );
+
+    if (this.botActor && this.botPreset) {
+      updateActorTimers(this.botActor, dt);
+      const botInp = this.computeBotInput(this.botActor, this.player, this.botPreset, dt);
+      applyManualControl(
+        this.botActor,
+        botInp,
+        this.arena,
+        this.hazardStates,
+        dt,
+        this.events,
+        this.projectiles,
+        this.fields,
+        () => this.nextId++,
+        this.rotorAngles
+      );
+    }
 
     // Update target dummies (NO attacking AI — strictly targets for testing weapons/destruction/collisions!)
     for (let i = 0; i < this.dummies.length; i++) {
@@ -499,6 +609,28 @@ export class PracticeSimulation {
       dt,
       this.events
     );
+
+    // Check Bot Duel match finish
+    if (this.botActor && (!this.player.alive || !this.botActor.alive)) {
+      this.finished = true;
+      const ranked = [this.player, this.botActor].sort((a, b) => {
+        if (a.alive !== b.alive) return a.alive ? -1 : 1;
+        return (b.hp / Math.max(1, b.maxHp)) - (a.hp / Math.max(1, a.maxHp));
+      });
+      this.standings = ranked.map((a, idx) => ({
+        playerId: a.id,
+        name: a.name,
+        robotName: a.design.name,
+        placement: idx + 1,
+        kills: a.kills,
+        damageDealt: Math.round(a.damageDealt),
+        damageTaken: Math.round(a.damageTaken),
+        remainingHp: Math.round(a.hp),
+        maxHp: Math.round(a.maxHp),
+        eliminated: !a.alive,
+        score: Math.round(a.score)
+      }));
+    }
   }
 }
 
@@ -1307,7 +1439,7 @@ function fireManualWeapon(
 
   const freqT = getTuningVal(part, 'firing_frequency', getTuningVal(part, 'pulse_frequency', getTuningVal(part, 'attack_interval', 55)));
   const pwrT = getTuningVal(part, 'energy_per_shot', getTuningVal(part, 'projectile_strength', getTuningVal(part, 'impact_strength', 55)));
-  const dmg = (def.damage ?? 25) * (0.85 + pwrT * 0.0035) * (a.overdriveTimer > 0 ? 1.2 : 1);
+  const dmg = (def.damage ?? 25) * (0.85 + pwrT * 0.0035) * (a.overdriveTimer > 0 ? 1.2 : 1) * (a.botDmgMult ?? 1);
   const cd = Math.max(0.24, (def.cooldown ?? 1.0) * (1.2 - freqT * 0.004));
 
   if (isPrimary) { a.primaryCd = cd; a.primaryMaxCd = cd; }
