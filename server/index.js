@@ -334,7 +334,6 @@ wss.on('connection', (ws) => {
 });
 
 const PORT = Number(process.env.PORT || 8080);
-const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
-server.listen(PORT, HOST, () => {
-  console.log(`MECHFORGE temporary match server (in-memory only) listening at http://localhost:${PORT}`);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`MECHFORGE temporary match server (in-memory only) listening on 0.0.0.0:${PORT}`);
 });
