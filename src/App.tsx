@@ -351,7 +351,7 @@ export function App() {
         ) : view === 'menu' ? (
           <div style={{ position: 'relative', width: '100%', height: '100%' }}>
             <RobotViewport design={activeRobot} showHangar autoRotate={false} cameraPreset="menu" graphicsQuality={profile.settings.graphicsQuality} />
-            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg, rgba(8,11,16,0.88) 0%, rgba(8,11,16,0.34) 42%, rgba(8,11,16,0.0) 72%)', pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg, rgba(14,22,34,0.82) 0%, rgba(14,22,34,0.28) 42%, rgba(14,22,34,0.0) 70%)', pointerEvents: 'none' }} />
 
             <div className="mf-anim-in" style={{ position: 'absolute', top: '50%', left: 36, transform: 'translateY(-50%)', maxWidth: 430, display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>

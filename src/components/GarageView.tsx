@@ -28,7 +28,7 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import { ComponentCard } from './ComponentCard';
+import { CATEGORY_META, ComponentCard } from './ComponentCard';
 import { RobotViewport } from './RobotViewport';
 
 interface GarageViewProps {
@@ -45,8 +45,8 @@ interface GarageViewProps {
   onToast: (msg: string, tone?: 'ok' | 'danger' | 'cyan') => void;
 }
 
-const SWATCHES = ['#2b394a', '#3a424d', '#2d3d36', '#42312a', '#3f3829', '#253345', '#525e6c', '#1e242b'];
-const ACCENT_SWATCHES = ['#e69d1e', '#38bdf8', '#48b89f', '#e06e3e', '#e5be4f', '#6bc6ea', '#d94c4c', '#8eb56c'];
+const SWATCHES = ['#3f6ea6', '#2183a8', '#c45733', '#3a8c6c', '#5b6678', '#d8e2ee', '#d4742c', '#455168'];
+const ACCENT_SWATCHES = ['#f5a623', '#38e8ff', '#48e89e', '#ff6e40', '#f5c842', '#70c8ff', '#ff5268', '#a87dff'];
 
 export function GarageView({
   profile,
@@ -66,6 +66,7 @@ export function GarageView({
   const [weaponSlot, setWeaponSlot] = useState<'primary' | 'secondary'>('primary');
   const [onlyUnlocked, setOnlyUnlocked] = useState(false);
   const [previewDef, setPreviewDef] = useState<ComponentDef | null>(null);
+  const [selectedGhostDef, setSelectedGhostDef] = useState<ComponentDef | null>(null);
   const [equipPulse, setEquipPulse] = useState(0);
   const [selectedPartUid, setSelectedPartUid] = useState<string>(activeRobot.parts[0]?.uid ?? '');
   const [advTab, setAdvTab] = useState<'mount' | 'tuning' | 'abilities' | 'stats'>('mount');
@@ -98,9 +99,29 @@ export function GarageView({
     const role = def.category === 'weapon' ? weaponSlot : undefined;
     const updated = equipPartOnDesign(activeRobot, def.id, role);
     onUpdateRobot(updated);
+    setSelectedGhostDef(null);
     setEquipPulse((k) => k + 1);
     onToast(`Equipped ${def.name}`, 'cyan');
   };
+
+  const ghostCompat = useMemo(() => {
+    if (!selectedGhostDef) return { ok: true, reason: undefined as string | undefined };
+    return isPartCompatible(selectedGhostDef, activeRobot);
+  }, [selectedGhostDef, activeRobot]);
+
+  const ghostMountId = useMemo(() => {
+    if (!selectedGhostDef) return null;
+    if (selectedGhostDef.category === 'chassis') return 'core';
+    if (selectedGhostDef.category === 'weapon') return weaponSlot;
+    return selectedGhostDef.category;
+  }, [selectedGhostDef, weaponSlot]);
+
+  const ghostReplacedPart = useMemo(() => {
+    if (!selectedGhostDef || !ghostMountId) return null;
+    const existing = activeRobot.parts.find((p) => p.mountId === ghostMountId);
+    if (!existing || existing.componentId === selectedGhostDef.id) return null;
+    return getComponent(existing.componentId);
+  }, [selectedGhostDef, ghostMountId, activeRobot.parts]);
 
   const handleQuickBuild = () => {
     soundEngine.equip();
@@ -354,6 +375,10 @@ export function GarageView({
         <section style={{ position: 'relative', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
           <RobotViewport
             design={activeRobot}
+            ghostComponentId={builderMode === 'simple' ? selectedGhostDef?.id ?? null : null}
+            ghostMountId={ghostMountId}
+            ghostCompatible={ghostCompat.ok}
+            ghostReplacing={Boolean(ghostReplacedPart)}
             autoRotate={false}
             showHangar
             interactive
@@ -362,105 +387,172 @@ export function GarageView({
             graphicsQuality={profile.settings.graphicsQuality}
           />
 
-          {/* Compact Paint Swatches overlay */}
+          {/* Top Overlay Row: Paint Swatches + Warnings positioned cleanly side-by-side without overlapping mech head/torso */}
           <div
-            className="mf-panel"
             style={{
               position: 'absolute',
-              top: 12,
-              left: 12,
-              padding: '8px 10px',
+              top: 8,
+              left: 8,
+              right: 8,
               display: 'flex',
-              flexDirection: 'column',
-              gap: 6
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: 8,
+              pointerEvents: 'none',
+              zIndex: 4
             }}
           >
-            <div className="mf-section-label" style={{ fontSize: 9 }}>Hull Finish</div>
-            <div style={{ display: 'flex', gap: 4 }}>
-              {SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  onClick={() => onUpdateRobot({ ...activeRobot, primaryColor: hex, updatedAt: Date.now() })}
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: 2,
-                    background: hex,
-                    border: activeRobot.primaryColor === hex ? '2px solid #fff' : '1px solid rgba(255,255,255,0.25)'
-                  }}
-                />
-              ))}
+            <div
+              className="mf-panel"
+              style={{
+                padding: '6px 8px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                pointerEvents: 'auto',
+                flexShrink: 0
+              }}
+            >
+              <div className="mf-section-label" style={{ fontSize: 8.5 }}>Hull Finish</div>
+              <div style={{ display: 'flex', gap: 3 }}>
+                {SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    onClick={() => onUpdateRobot({ ...activeRobot, primaryColor: hex, updatedAt: Date.now() })}
+                    style={{
+                      width: 14,
+                      height: 14,
+                      borderRadius: 2,
+                      background: hex,
+                      border: activeRobot.primaryColor === hex ? '2px solid #fff' : '1px solid rgba(255,255,255,0.3)'
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="mf-section-label" style={{ fontSize: 8.5 }}>Accent Trim</div>
+              <div style={{ display: 'flex', gap: 3 }}>
+                {ACCENT_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    onClick={() => onUpdateRobot({ ...activeRobot, accentColor: hex, updatedAt: Date.now() })}
+                    style={{
+                      width: 14,
+                      height: 14,
+                      borderRadius: 2,
+                      background: hex,
+                      border: activeRobot.accentColor === hex ? '2px solid #fff' : '1px solid rgba(255,255,255,0.3)'
+                    }}
+                  />
+                ))}
+              </div>
             </div>
-            <div className="mf-section-label" style={{ fontSize: 9, marginTop: 2 }}>Accent Trim</div>
-            <div style={{ display: 'flex', gap: 4 }}>
-              {ACCENT_SWATCHES.map((hex) => (
-                <button
-                  key={hex}
-                  onClick={() => onUpdateRobot({ ...activeRobot, accentColor: hex, updatedAt: Date.now() })}
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: 2,
-                    background: hex,
-                    border: activeRobot.accentColor === hex ? '2px solid #fff' : '1px solid rgba(255,255,255,0.25)'
-                  }}
-                />
-              ))}
-            </div>
+
+            {stats.warnings.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 215, pointerEvents: 'auto' }}>
+                {stats.warnings.slice(0, 2).map((w, i) => (
+                  <div
+                    key={`${w.code}-${i}`}
+                    className="mf-panel"
+                    style={{
+                      padding: '4px 8px',
+                      fontSize: 10,
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 5,
+                      borderLeft: `3px solid ${w.severity === 'error' ? '#d94c4c' : w.severity === 'warning' ? '#e0a02b' : '#38a8d8'}`
+                    }}
+                  >
+                    {w.severity === 'info' ? <Info size={11} color="#38a8d8" /> : <AlertTriangle size={11} color={w.severity === 'error' ? '#f28585' : '#f2c057'} />}
+                    <div>
+                      <div style={{ color: 'var(--text-primary)', fontWeight: 600, lineHeight: 1.2 }}>{w.message}</div>
+                      {w.fixHint && <div style={{ color: 'var(--text-muted)', fontSize: 9, marginTop: 1 }}>{w.fixHint}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Compatibility Warnings floating pill */}
-          {stats.warnings.length > 0 && (
+          {/* Live Transparent Ghost Component Preview Bar (selection NEVER modifies loadout!) */}
+          {builderMode === 'simple' && selectedGhostDef ? (
+            <div
+              className="mf-panel"
+              style={{
+                position: 'absolute',
+                bottom: 12,
+                left: 12,
+                right: 12,
+                padding: '9px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+                borderColor: !ghostCompat.ok ? 'rgba(255,82,82,0.7)' : 'rgba(56,232,255,0.6)',
+                zIndex: 5
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="mf-badge" style={{ background: 'rgba(10,44,58,0.92)', color: '#7ef0ff', borderColor: 'rgba(56,232,255,0.5)' }}>
+                    GHOST PREVIEW
+                  </span>
+                  <b className="font-display" style={{ fontSize: 13.5, color: CATEGORY_META[selectedGhostDef.category].color }}>
+                    {selectedGhostDef.name}
+                  </b>
+                  {!ghostCompat.ok ? (
+                    <span className="mf-badge mf-tag-danger">INCOMPATIBLE</span>
+                  ) : ghostReplacedPart ? (
+                    <span className="mf-badge mf-tag-warn">REPLACES {ghostReplacedPart.name.toUpperCase()}</span>
+                  ) : (
+                    <span className="mf-badge mf-tag-ok">MOUNT: {ghostMountId?.toUpperCase()}</span>
+                  )}
+                </div>
+                <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Preview only — equipped loadout and credits are unchanged until you click Equip.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                {selectedGhostDef.category === 'weapon' && (
+                  <>
+                    <button className={`mf-btn mf-btn-sm ${weaponSlot === 'primary' ? 'mf-btn-cyan' : ''}`} onClick={() => setWeaponSlot('primary')}>R</button>
+                    <button className={`mf-btn mf-btn-sm ${weaponSlot === 'secondary' ? 'mf-btn-cyan' : ''}`} onClick={() => setWeaponSlot('secondary')}>L</button>
+                  </>
+                )}
+                <button className="mf-btn mf-btn-sm" onClick={() => setPreviewDef(selectedGhostDef)}>Inspect</button>
+                {unlockedSet.has(selectedGhostDef.id) ? (
+                  <button className="mf-btn mf-btn-sm mf-btn-primary" disabled={!ghostCompat.ok} onClick={() => handleEquip(selectedGhostDef)}>
+                    Equip
+                  </button>
+                ) : (
+                  <button className="mf-btn mf-btn-sm mf-btn-cyan" disabled={profile.credits < selectedGhostDef.price} onClick={() => onBuyComponent(selectedGhostDef)}>
+                    Buy {selectedGhostDef.price} CR
+                  </button>
+                )}
+                <button className="mf-btn mf-btn-sm mf-btn-ghost" onClick={() => setSelectedGhostDef(null)} title="Clear ghost preview">
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          ) : (
             <div
               style={{
                 position: 'absolute',
-                top: 12,
-                right: 12,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 5,
-                maxWidth: 270
+                bottom: 10,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                fontSize: 11,
+                color: 'var(--text-secondary)',
+                background: 'rgba(14, 21, 31, 0.78)',
+                padding: '3px 10px',
+                borderRadius: 3,
+                pointerEvents: 'none',
+                whiteSpace: 'nowrap'
               }}
             >
-              {stats.warnings.slice(0, 3).map((w, i) => (
-                <div
-                  key={`${w.code}-${i}`}
-                  className="mf-panel"
-                  style={{
-                    padding: '6px 10px',
-                    fontSize: 11,
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 7,
-                    borderLeft: `3px solid ${w.severity === 'error' ? '#d94c4c' : w.severity === 'warning' ? '#e0a02b' : '#38a8d8'}`
-                  }}
-                >
-                  {w.severity === 'info' ? <Info size={13} color="#38a8d8" /> : <AlertTriangle size={13} color={w.severity === 'error' ? '#f28585' : '#f2c057'} />}
-                  <div>
-                    <div style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{w.message}</div>
-                    {w.fixHint && <div style={{ color: 'var(--text-muted)', fontSize: 10 }}>{w.fixHint}</div>}
-                  </div>
-                </div>
-              ))}
+              Click any card for transparent ghost preview • Drag to rotate
             </div>
           )}
-
-          <div
-            style={{
-              position: 'absolute',
-              bottom: 10,
-              left: '50%',
-              transform: 'translateX(-50%)',
-              fontSize: 11,
-              color: 'var(--text-muted)',
-              background: 'rgba(10, 14, 20, 0.72)',
-              padding: '3px 10px',
-              borderRadius: 3,
-              pointerEvents: 'none'
-            }}
-          >
-            Drag to rotate • Scroll to zoom
-          </div>
         </section>
 
         {/* RIGHT COLUMN */}
@@ -523,10 +615,12 @@ export function GarageView({
                     def={def}
                     unlocked={unlockedSet.has(def.id)}
                     equipped={equippedIds.has(def.id)}
+                    selected={selectedGhostDef?.id === def.id}
                     recommended={recommendedIds.has(def.id)}
                     compatible={compat.ok}
                     credits={profile.credits}
                     compact
+                    onSelect={(d) => { soundEngine.click(); setSelectedGhostDef((prev) => (prev?.id === d.id ? null : d)); }}
                     onPreview={(d) => setPreviewDef(d)}
                     onEquip={handleEquip}
                     onBuy={onBuyComponent}

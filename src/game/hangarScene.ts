@@ -1,9 +1,9 @@
 import * as THREE from 'three';
+import { loadGLB } from './gltfLoader';
 import {
   getArenaPBRFloorSet,
   getArmorPBRSet,
   getBrushedSteelPBRSet,
-  getCarbonPBRSet,
   getHazardStripeTexture
 } from './textures';
 import type { ArenaDef } from './types';
@@ -20,43 +20,77 @@ export function buildHangarEnvironment(): HangarHandles {
   const group = new THREE.Group();
   const armorPBR = getArmorPBRSet();
   const steelPBR = getBrushedSteelPBRSet();
-  const carbonPBR = getCarbonPBRSet();
   const hazardTex = getHazardStripeTexture();
 
-  // Floor (damp brushed steel industrial plates reflecting overhead softboxes & robot)
-  const floorPBR = getArenaPBRFloorSet('metal', '#1f2833', '#e69d1e');
+  // Bright fallback shell visible immediately while Blender hangar_bay.glb loads
+  const fallbackGroup = new THREE.Group();
+  const floorPBR = getArenaPBRFloorSet('metal', '#48586b', '#f5a623');
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(60, 60),
+    new THREE.PlaneGeometry(56, 56),
     new THREE.MeshPhysicalMaterial({
       map: floorPBR.map,
       normalMap: floorPBR.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(0.45, 0.45),
       roughnessMap: floorPBR.roughnessMap,
-      metalness: 0.72,
-      roughness: 0.36,
-      clearcoat: 0.28,
-      clearcoatRoughness: 0.24,
-      envMapIntensity: 1.45
+      metalness: 0.32,
+      roughness: 0.56,
+      clearcoat: 0.14,
+      envMapIntensity: 0.85
     })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
-  group.add(floor);
+  fallbackGroup.add(floor);
 
-  // Turntable platform
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: '#52657c',
+    map: armorPBR.map,
+    normalMap: armorPBR.normalMap,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughnessMap: armorPBR.roughnessMap,
+    metalness: 0.25,
+    roughness: 0.58
+  });
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(44, 18, 1.5), wallMat);
+  backWall.position.set(0, 9, -15);
+  backWall.receiveShadow = true;
+  fallbackGroup.add(backWall);
+  group.add(fallbackGroup);
+
+  // Load real Blender-authored aerospace hangar GLB and swap out fallback cleanly!
+  loadGLB('models/hangar/hangar_bay.glb').then((gltf) => {
+    if (!gltf) return;
+    const bay = gltf.scene.clone(true);
+    bay.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.receiveShadow = true;
+        obj.castShadow = obj.name.includes('Arch') || obj.name.includes('Cargo') || obj.name.includes('Gen');
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.envMapIntensity = 0.85;
+          }
+        });
+      }
+    });
+    group.add(bay);
+    fallbackGroup.visible = false;
+  });
+
+  // Animated satin-brushed turntable platform (always smooth, zero harsh streaking!)
   const turntable = new THREE.Group();
   const baseRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.2, 4.7, 0.34, 64),
+    new THREE.CylinderGeometry(4.15, 4.65, 0.34, 64),
     new THREE.MeshPhysicalMaterial({
-      color: '#202936',
+      color: '#4a5b70',
       map: armorPBR.map,
       normalMap: armorPBR.normalMap,
+      normalScale: new THREE.Vector2(0.4, 0.4),
       roughnessMap: armorPBR.roughnessMap,
-      metalnessMap: armorPBR.metalnessMap,
-      metalness: 0.86,
-      roughness: 0.32,
-      clearcoat: 0.3,
-      envMapIntensity: 1.6
+      metalness: 0.35,
+      roughness: 0.48,
+      clearcoat: 0.16,
+      envMapIntensity: 0.9
     })
   );
   baseRing.position.y = 0.17;
@@ -64,208 +98,105 @@ export function buildHangarEnvironment(): HangarHandles {
   baseRing.castShadow = true;
   turntable.add(baseRing);
 
-  const chromeTrim = new THREE.Mesh(
-    new THREE.TorusGeometry(4.22, 0.055, 12, 64),
-    new THREE.MeshPhysicalMaterial({ color: '#d8e2ee', metalness: 0.98, roughness: 0.09, envMapIntensity: 2.2 })
+  const trim = new THREE.Mesh(
+    new THREE.TorusGeometry(4.18, 0.055, 12, 64),
+    new THREE.MeshPhysicalMaterial({ color: '#d8e3f0', metalness: 0.86, roughness: 0.24, envMapIntensity: 1.25 })
   );
-  chromeTrim.rotation.x = Math.PI / 2;
-  chromeTrim.position.y = 0.34;
-  turntable.add(chromeTrim);
+  trim.rotation.x = Math.PI / 2;
+  trim.position.y = 0.34;
+  turntable.add(trim);
 
   const hazardBand = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.26, 4.32, 0.12, 64, 1, true),
-    new THREE.MeshPhysicalMaterial({
-      map: hazardTex,
-      normalMap: carbonPBR.normalMap,
-      roughness: 0.52,
-      metalness: 0.25,
-      envMapIntensity: 1.0
-    })
+    new THREE.CylinderGeometry(4.22, 4.28, 0.14, 64, 1, true),
+    new THREE.MeshStandardMaterial({ map: hazardTex, roughness: 0.56, metalness: 0.18 })
   );
-  hazardBand.position.y = 0.26;
+  hazardBand.position.y = 0.25;
   turntable.add(hazardBand);
 
-  const deckMat = new THREE.MeshPhysicalMaterial({
-    color: '#2d3948',
-    map: steelPBR.map,
-    normalMap: steelPBR.normalMap,
-    roughnessMap: steelPBR.roughnessMap,
-    metalness: 0.9,
-    roughness: 0.28,
-    clearcoat: 0.22,
-    envMapIntensity: 1.75
-  });
-  const innerDeck = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.6, 0.08, 48), deckMat);
+  const innerDeck = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.5, 3.6, 0.08, 48),
+    new THREE.MeshPhysicalMaterial({
+      color: '#5c6f85',
+      map: steelPBR.map,
+      normalMap: steelPBR.normalMap,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughnessMap: steelPBR.roughnessMap,
+      metalness: 0.48,
+      roughness: 0.46,
+      envMapIntensity: 0.9
+    })
+  );
   innerDeck.position.y = 0.36;
   innerDeck.receiveShadow = true;
   turntable.add(innerDeck);
 
-  // Crisp subtle glowing ring around pad
   const glowRing = new THREE.Mesh(
-    new THREE.RingGeometry(3.52, 3.66, 64),
-    new THREE.MeshBasicMaterial({ color: '#e69d1e', side: THREE.DoubleSide })
+    new THREE.RingGeometry(3.52, 3.64, 64),
+    new THREE.MeshBasicMaterial({ color: '#f5a623', side: THREE.DoubleSide })
   );
   glowRing.rotation.x = -Math.PI / 2;
   glowRing.position.y = 0.41;
   turntable.add(glowRing);
 
-  // 4 alignment ticks
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2;
     const tick = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.06, 0.9),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+      new THREE.BoxGeometry(0.18, 0.05, 0.86),
+      new THREE.MeshBasicMaterial({ color: '#38d8ff' })
     );
-    tick.position.set(Math.sin(a) * 3.1, 0.39, Math.cos(a) * 3.1);
+    tick.position.set(Math.sin(a) * 3.08, 0.4, Math.cos(a) * 3.08);
     tick.rotation.y = a;
     turntable.add(tick);
   }
   group.add(turntable);
 
-  // Back hangar bay wall & giant blast door
-  const wallMat = new THREE.MeshPhysicalMaterial({
-    color: '#1b232e',
-    map: armorPBR.map,
-    normalMap: armorPBR.normalMap,
-    normalScale: new THREE.Vector2(1.0, 1.0),
-    roughnessMap: armorPBR.roughnessMap,
-    metalnessMap: armorPBR.metalnessMap,
-    metalness: 0.72,
-    roughness: 0.5,
-    envMapIntensity: 1.25
-  });
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(44, 18, 1.5), wallMat);
-  backWall.position.set(0, 9, -15);
-  backWall.receiveShadow = true;
-  group.add(backWall);
-
-  // Door frame
-  const doorMat = new THREE.MeshPhysicalMaterial({
-    color: '#283444',
-    map: armorPBR.map,
-    normalMap: armorPBR.normalMap,
-    roughnessMap: armorPBR.roughnessMap,
-    metalness: 0.84,
-    roughness: 0.36,
-    clearcoat: 0.18,
-    envMapIntensity: 1.5
-  });
-  for (const sx of [-1, 1]) {
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(6.8, 12.5, 0.8), doorMat);
-    panel.position.set(sx * 3.6, 6.25, -14.1);
-    panel.receiveShadow = true;
-    group.add(panel);
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.6, 17, 2.2), wallMat);
-    pillar.position.set(sx * 10.5, 8.5, -13.5);
-    pillar.castShadow = true;
-    pillar.receiveShadow = true;
-    group.add(pillar);
-    // Side walls
-    const side = new THREE.Mesh(new THREE.BoxGeometry(1.5, 18, 36), wallMat);
-    side.position.set(sx * 20, 9, -1);
-    group.add(side);
-  }
-
-  // Structural ribs/arches
-  const steelMat = new THREE.MeshPhysicalMaterial({
-    color: '#3c4a5c',
-    map: steelPBR.map,
-    normalMap: steelPBR.normalMap,
-    roughnessMap: steelPBR.roughnessMap,
-    metalness: 0.92,
-    roughness: 0.28,
-    envMapIntensity: 1.8
-  });
-  for (const z of [-10, -4, 2, 8]) {
-    const beamL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 13, 0.9), steelMat);
-    beamL.position.set(-14, 6.5, z);
-    group.add(beamL);
-    const beamR = new THREE.Mesh(new THREE.BoxGeometry(0.9, 13, 0.9), steelMat);
-    beamR.position.set(14, 6.5, z);
-    group.add(beamR);
-    const cross = new THREE.Mesh(new THREE.BoxGeometry(29, 0.85, 0.85), steelMat);
-    cross.position.set(0, 12.8, z);
-    group.add(cross);
-  }
-
-  // Gantry crane overhead
+  // Moving overhead gantry crane
   const crane = new THREE.Group();
   const cBeam = new THREE.Mesh(
-    new THREE.BoxGeometry(24, 0.55, 1.1),
-    new THREE.MeshPhysicalMaterial({
-      color: '#c9851a',
+    new THREE.BoxGeometry(24, 0.52, 1.05),
+    new THREE.MeshStandardMaterial({
+      color: '#eb9e24',
       map: armorPBR.map,
       normalMap: armorPBR.normalMap,
-      roughnessMap: armorPBR.roughnessMap,
-      metalness: 0.65,
-      roughness: 0.38,
-      clearcoat: 0.25,
-      envMapIntensity: 1.35
+      metalness: 0.32,
+      roughness: 0.42
     })
   );
-  cBeam.position.set(0, 11.2, -3.5);
+  cBeam.position.set(0, 10.6, -3.5);
   crane.add(cBeam);
-  const trolley = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 1.5), steelMat);
-  trolley.position.set(-4, 10.8, -3.5);
+  const trolley = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 0.85, 1.45),
+    new THREE.MeshStandardMaterial({ color: '#b8c7d8', metalness: 0.78, roughness: 0.3 })
+  );
+  trolley.position.set(-3, 10.2, -3.5);
   crane.add(trolley);
   group.add(crane);
 
-  // Overhead light fixture housings, luminous strips & beacons
+  // Animated hangar beacons
   const beacons: THREE.Mesh[] = [];
-  for (const z of [-9, -3, 3]) {
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.28, 0.72), wallMat);
-    housing.position.set(0, 12.42, z);
-    group.add(housing);
-    const strip = new THREE.Mesh(
-      new THREE.BoxGeometry(8, 0.14, 0.4),
-      new THREE.MeshBasicMaterial({ color: '#eef6ff' })
-    );
-    strip.position.set(0, 12.26, z);
-    group.add(strip);
-  }
-  for (const [bx, bz] of [[-10.5, -12.3], [10.5, -12.3], [-13.4, -3.8], [13.4, -3.8]]) {
+  for (const [bx, bz] of [[-10.2, -13.0], [10.2, -13.0], [-14.2, -3.6], [14.2, -3.6]]) {
     const b = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 12, 12),
-      new THREE.MeshBasicMaterial({ color: '#ff9d2e' })
+      new THREE.SphereGeometry(0.2, 12, 12),
+      new THREE.MeshBasicMaterial({ color: '#ffb038' })
     );
     b.position.set(bx, 5.2, bz);
     group.add(b);
     beacons.push(b);
   }
 
-  // Side armored cargo crates for grounded scale
-  for (const [cx, cz, s] of [[-8.8, -6.5, 1.1], [-9.4, -4.5, 0.85], [8.8, -6.2, 1.2], [9.6, -3.8, 0.75]]) {
-    const crate = new THREE.Mesh(
-      new THREE.BoxGeometry(1.6 * s, 1.2 * s, 1.3 * s),
-      new THREE.MeshPhysicalMaterial({
-        color: '#2e3a48',
-        map: armorPBR.map,
-        normalMap: armorPBR.normalMap,
-        roughnessMap: armorPBR.roughnessMap,
-        metalness: 0.7,
-        roughness: 0.44,
-        envMapIntensity: 1.3
-      })
-    );
-    crate.position.set(cx, 0.6 * s, cz);
-    crate.castShadow = true;
-    crate.receiveShadow = true;
-    group.add(crate);
-  }
-
-  // Floating ambient hangar dust motes
-  const count = 220;
+  // Subtle sunlit dust motes
+  const count = 180;
   const pos = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
-    pos[i * 3] = (Math.random() - 0.5) * 26;
-    pos[i * 3 + 1] = 0.6 + Math.random() * 10;
-    pos[i * 3 + 2] = (Math.random() - 0.5) * 20;
+    pos[i * 3] = (Math.random() - 0.5) * 24;
+    pos[i * 3 + 1] = 0.8 + Math.random() * 9.5;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * 18;
   }
   const pGeo = new THREE.BufferGeometry();
   pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   const particles = new THREE.Points(
     pGeo,
-    new THREE.PointsMaterial({ color: '#b8d0e8', size: 0.06, transparent: true, opacity: 0.45 })
+    new THREE.PointsMaterial({ color: '#e6f2ff', size: 0.055, transparent: true, opacity: 0.42 })
   );
   group.add(particles);
 
@@ -277,6 +208,9 @@ export interface ArenaHandles {
   hazardMeshes: { mesh: THREE.Mesh; border: THREE.Mesh; crusher?: THREE.Mesh; id: string; kind: string }[];
   rotors: { mesh: THREE.Mesh; id: string; rotSpeed: number }[];
   animatedProps: THREE.Object3D[];
+  envParticles?: THREE.Points;
+  envParticleVel?: Float32Array;
+  surfaceType: ArenaDef['surfaceType'];
 }
 
 export function buildArenaEnvironment(arena: ArenaDef, scene: THREE.Scene): ArenaHandles {
@@ -286,11 +220,10 @@ export function buildArenaEnvironment(arena: ArenaDef, scene: THREE.Scene): Aren
   const group = new THREE.Group();
   const armorPBR = getArmorPBRSet();
   const steelPBR = getBrushedSteelPBRSet();
-  const carbonPBR = getCarbonPBRSet();
   const hazardTex = getHazardStripeTexture();
 
-  // Gradient sky dome
-  const skyGeo = new THREE.SphereGeometry(140, 28, 18);
+  // Vibrant sky dome wrapping far outside the Blender world
+  const skyGeo = new THREE.SphereGeometry(240, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     uniforms: {
@@ -310,14 +243,15 @@ export function buildArenaEnvironment(arena: ArenaDef, scene: THREE.Scene): Aren
       uniform vec3 bottomColor;
       varying vec3 vWorldPos;
       void main() {
-        float h = clamp(normalize(vWorldPos).y * 1.4, 0.0, 1.0);
+        float h = clamp(normalize(vWorldPos).y * 1.35 + 0.08, 0.0, 1.0);
         gl_FragColor = vec4(mix(bottomColor, topColor, h), 1.0);
       }
     `
   });
   group.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // Main arena floor with paired PBR albedo/normal/roughness maps
+  // Fallback geometry shown briefly while Blender arena GLB streams in
+  const fallbackStatic = new THREE.Group();
   const floorTexKey =
     arena.surfaceType === 'volcanic' ? 'basalt'
     : arena.surfaceType === 'electric' || arena.surfaceType === 'scrap' || arena.surfaceType === 'sky' ? 'metal'
@@ -328,250 +262,140 @@ export function buildArenaEnvironment(arena: ArenaDef, scene: THREE.Scene): Aren
   const isVolcanic = arena.surfaceType === 'volcanic';
   const isHydro = arena.surfaceType === 'hydro';
 
-  const floorGeo = new THREE.CylinderGeometry(arena.radius, arena.radius + 1.2, 2.2, 72);
-  const floorMat = new THREE.MeshPhysicalMaterial({
-    map: floorPBR.map,
-    normalMap: floorPBR.normalMap,
-    normalScale: new THREE.Vector2(isIce ? 0.55 : 0.95, isIce ? 0.55 : 0.95),
-    roughnessMap: floorPBR.roughnessMap,
-    metalness: isIce ? 0.25 : isVolcanic ? 0.22 : isHydro ? 0.65 : 0.78,
-    roughness: isIce ? 0.16 : isVolcanic ? 0.84 : isHydro ? 0.3 : 0.34,
-    clearcoat: isIce ? 0.9 : isHydro ? 0.7 : isVolcanic ? 0.05 : 0.22,
-    clearcoatRoughness: isIce ? 0.1 : isHydro ? 0.18 : 0.28,
-    envMapIntensity: isIce ? 1.85 : isHydro ? 1.65 : isVolcanic ? 0.95 : 1.55
-  });
-  const floor = new THREE.Mesh(floorGeo, floorMat);
+  const floor = new THREE.Mesh(
+    new THREE.CylinderGeometry(arena.radius, arena.radius + 1.2, 2.2, 64),
+    new THREE.MeshPhysicalMaterial({
+      map: floorPBR.map,
+      normalMap: floorPBR.normalMap,
+      normalScale: new THREE.Vector2(isIce ? 0.45 : 0.65, isIce ? 0.45 : 0.65),
+      roughnessMap: floorPBR.roughnessMap,
+      metalness: isIce ? 0.14 : isVolcanic ? 0.1 : isHydro ? 0.4 : 0.35,
+      roughness: isIce ? 0.2 : isVolcanic ? 0.78 : 0.48,
+      clearcoat: isIce ? 0.85 : isHydro ? 0.6 : 0.15,
+      envMapIntensity: 1.0
+    })
+  );
   floor.position.y = -1.1;
   floor.receiveShadow = true;
-  group.add(floor);
-
-  const edgeRing = new THREE.Mesh(
-    new THREE.RingGeometry(arena.radius - 0.65, arena.radius - 0.15, 64),
-    new THREE.MeshBasicMaterial({ color: arena.accentColor, side: THREE.DoubleSide })
-  );
-  edgeRing.rotation.x = -Math.PI / 2;
-  edgeRing.position.y = 0.02;
-  group.add(edgeRing);
-
-  const centerRing = new THREE.Mesh(
-    new THREE.RingGeometry(5.8, 6.2, 48),
-    new THREE.MeshBasicMaterial({ color: arena.accentColor, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
-  );
-  centerRing.rotation.x = -Math.PI / 2;
-  centerRing.position.y = 0.02;
-  group.add(centerRing);
+  fallbackStatic.add(floor);
 
   const animatedProps: THREE.Object3D[] = [];
   const rotors: ArenaHandles['rotors'] = [];
 
-  const railMat = new THREE.MeshPhysicalMaterial({
-    color: '#9aa8b8',
-    map: steelPBR.map,
-    normalMap: steelPBR.normalMap,
-    roughnessMap: steelPBR.roughnessMap,
-    metalness: 0.94,
-    roughness: 0.24,
-    envMapIntensity: 1.95
-  });
-
-  if (!arena.ringOut) {
-    const segs = 24;
-    const wallMat = new THREE.MeshPhysicalMaterial({
-      color: '#25303d',
-      map: armorPBR.map,
-      normalMap: armorPBR.normalMap,
-      roughnessMap: armorPBR.roughnessMap,
-      metalnessMap: armorPBR.metalnessMap,
-      metalness: 0.8,
-      roughness: 0.42,
-      clearcoat: 0.16,
-      envMapIntensity: 1.4
-    });
-    const trimMat = new THREE.MeshPhysicalMaterial({
-      map: hazardTex,
-      normalMap: carbonPBR.normalMap,
-      roughness: 0.56,
-      metalness: 0.22
-    });
-    for (let i = 0; i < segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      const segW = (Math.PI * 2 * (arena.radius + 0.4)) / segs;
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(segW, 2.5, 1.0), wallMat);
-      wall.position.set(Math.sin(a) * (arena.radius + 0.4), 1.25, Math.cos(a) * (arena.radius + 0.4));
-      wall.rotation.y = a;
-      wall.receiveShadow = true;
-      group.add(wall);
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.16, 1.16), railMat);
-      topRail.position.set(Math.sin(a) * (arena.radius + 0.4), 2.56, Math.cos(a) * (arena.radius + 0.4));
-      topRail.rotation.y = a;
-      group.add(topRail);
-      if (i % 3 === 0) {
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.6, 1.1), wallMat);
-        pylon.position.set(Math.sin(a) * (arena.radius + 0.8), 3.8, Math.cos(a) * (arena.radius + 0.8));
-        pylon.rotation.y = a;
-        pylon.castShadow = true;
-        pylon.receiveShadow = true;
-        group.add(pylon);
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.35, 0.65), new THREE.MeshBasicMaterial({ color: arena.accentColor }));
-        cap.position.set(Math.sin(a) * (arena.radius + 0.8), 7.7, Math.cos(a) * (arena.radius + 0.8));
-        group.add(cap);
-      } else {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.38, 1.06), trimMat);
-        band.position.set(Math.sin(a) * (arena.radius + 0.4), 0.35, Math.cos(a) * (arena.radius + 0.4));
-        band.rotation.y = a;
-        group.add(band);
-      }
-    }
-  } else {
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 1.8, 12), railMat);
-      post.position.set(Math.sin(a) * arena.radius, -0.5, Math.cos(a) * arena.radius);
-      group.add(post);
-      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.25, 12), new THREE.MeshBasicMaterial({ color: arena.accentColor }));
-      tip.position.set(Math.sin(a) * arena.radius, 0.48, Math.cos(a) * arena.radius);
-      group.add(tip);
-    }
-    const cloudDeck = new THREE.Mesh(
-      new THREE.PlaneGeometry(240, 240),
-      new THREE.MeshBasicMaterial({ color: '#c8dce8', transparent: true, opacity: 0.28 })
-    );
-    cloudDeck.rotation.x = -Math.PI / 2;
-    cloudDeck.position.y = -18;
-    group.add(cloudDeck);
-  }
-
-  // Obstacles, bridges, platforms, and rotating barriers
   for (const obs of arena.obstacles) {
-    const isIceStruct = obs.kind === 'structure' && isIce;
-    const color =
-      obs.kind === 'structure'
-        ? isIce ? '#a9d6f0' : '#3a4652'
-        : obs.kind === 'bridge' || obs.kind === 'platform'
-        ? '#455160'
-        : obs.kind === 'rotor'
-        ? '#df922f'
-        : '#303b48';
-    const mat = isIceStruct
-      ? new THREE.MeshPhysicalMaterial({
-          color,
-          normalMap: floorPBR.normalMap,
-          metalness: 0.12,
-          roughness: 0.14,
-          clearcoat: 0.95,
-          clearcoatRoughness: 0.08,
-          transparent: true,
-          opacity: 0.92,
-          envMapIntensity: 2.0
-        })
-      : new THREE.MeshPhysicalMaterial({
-          color,
-          map: obs.kind === 'bridge' || obs.kind === 'platform' ? steelPBR.map : armorPBR.map,
-          normalMap: obs.kind === 'bridge' || obs.kind === 'platform' ? steelPBR.normalMap : armorPBR.normalMap,
-          roughnessMap: obs.kind === 'bridge' || obs.kind === 'platform' ? steelPBR.roughnessMap : armorPBR.roughnessMap,
-          metalnessMap: obs.kind === 'bridge' || obs.kind === 'platform' ? undefined : armorPBR.metalnessMap,
-          metalness: obs.kind === 'rotor' ? 0.72 : 0.85,
-          roughness: obs.kind === 'rotor' ? 0.3 : 0.36,
+    if (obs.kind === 'rotor') {
+      // Dynamic rotating reactor barrier stays active in Three.js regardless of GLB load
+      const rm = new THREE.Mesh(
+        new THREE.BoxGeometry(obs.width, obs.height, obs.depth),
+        new THREE.MeshPhysicalMaterial({
+          color: '#f29f2e',
+          map: armorPBR.map,
+          normalMap: armorPBR.normalMap,
+          metalness: 0.45,
+          roughness: 0.34,
           clearcoat: 0.25,
-          envMapIntensity: 1.65
-        });
+          envMapIntensity: 1.15
+        })
+      );
+      const cy = obs.height / 2;
+      rm.position.set(obs.x, cy, obs.z);
+      rm.castShadow = true;
+      rm.receiveShadow = true;
+      group.add(rm);
+      rotors.push({ mesh: rm, id: obs.id, rotSpeed: obs.rotSpeed ?? 0.45 });
+      continue;
+    }
 
+    const mat = new THREE.MeshStandardMaterial({
+      color: obs.kind === 'structure' && isIce ? '#9ad4f5' : '#64768a',
+      map: steelPBR.map,
+      normalMap: steelPBR.normalMap,
+      metalness: isIce ? 0.15 : 0.45,
+      roughness: isIce ? 0.2 : 0.48
+    });
     const m = new THREE.Mesh(new THREE.BoxGeometry(obs.width, obs.height, obs.depth), mat);
     const cy = obs.kind === 'bridge' || obs.kind === 'platform' ? (obs.y ?? obs.height / 2) - obs.height / 2 : obs.height / 2;
     m.position.set(obs.x, cy, obs.z);
     if (obs.rotation) m.rotation.y = obs.rotation;
     m.castShadow = true;
     m.receiveShadow = true;
-    group.add(m);
-
-    // Add brushed-steel side guardrails on bridges
-    if (obs.kind === 'bridge') {
-      for (const sx of [-1, 1]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.55, obs.depth), railMat);
-        rail.position.set(obs.x + sx * (obs.width / 2 - 0.14), cy + obs.height / 2 + 0.28, obs.z);
-        rail.castShadow = true;
-        group.add(rail);
-      }
-    }
-
-    if (obs.kind === 'rotor') {
-      rotors.push({ mesh: m, id: obs.id, rotSpeed: obs.rotSpeed ?? 0.45 });
-    }
-    if (obs.unstable) {
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(obs.width + 0.1, 0.08, 0.22),
-        new THREE.MeshBasicMaterial({ color: '#e0a02b' })
-      );
-      strip.position.set(obs.x, cy + obs.height / 2 + 0.04, obs.z);
-      group.add(strip);
-    }
+    fallbackStatic.add(m);
   }
+  group.add(fallbackStatic);
 
-  // Telegraphed Hazards with physically-shaded molten lava / glossy water / striped crushers
+  // Load the REAL Blender-authored arena GLB (with full PBR textures & massive inaccessible surrounding world!)
+  loadGLB(`models/arenas/${arena.id}.glb`).then((gltf) => {
+    if (!gltf) return;
+    const arenaWorld = gltf.scene.clone(true);
+    arenaWorld.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const nm = obj.name || '';
+        obj.receiveShadow = nm.includes('Deck') || nm.includes('Bridge') || nm.includes('Plat') || nm.includes('Floor');
+        obj.castShadow = nm.includes('Pillar') || nm.includes('Wall') || nm.includes('Container') || nm.includes('IceStruct') || nm.includes('ReactorBase');
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.envMapIntensity = 0.95;
+          }
+        });
+      }
+      if (obj.name.startsWith('HC_Fish_')) {
+        animatedProps.push(obj);
+      }
+    });
+    group.add(arenaWorld);
+    fallbackStatic.visible = false;
+  });
+
+  // Dynamic telegraphed gameplay hazards (lava, cryo, electric, steam, water, current, wind, conveyor, crusher)
   const hazardMeshes: ArenaHandles['hazardMeshes'] = [];
   for (const hz of arena.hazards) {
     const hzColor =
-      hz.kind === 'lava' ? '#ff4f1f'
-      : hz.kind === 'cryo' ? '#58d4ff'
-      : hz.kind === 'electric' || hz.kind === 'surge' ? '#38bdf8'
-      : hz.kind === 'water' || hz.kind === 'current' ? '#1f8fb3'
-      : hz.kind === 'steam' ? '#d8edf5'
-      : hz.kind === 'conveyor' ? '#e69d1e'
-      : hz.kind === 'crusher' ? '#d94c4c'
-      : hz.kind === 'collapsing' ? '#f0a500'
-      : '#cbd9e6';
+      hz.kind === 'lava' ? '#ff551e'
+      : hz.kind === 'cryo' ? '#58e4ff'
+      : hz.kind === 'electric' || hz.kind === 'surge' ? '#38e8ff'
+      : hz.kind === 'water' || hz.kind === 'current' ? '#24c4d8'
+      : hz.kind === 'steam' ? '#eaf8ff'
+      : hz.kind === 'conveyor' ? '#f5a623'
+      : hz.kind === 'crusher' ? '#e85252'
+      : hz.kind === 'collapsing' ? '#f5b024'
+      : '#e2f0ff';
 
     const geo =
       hz.kind === 'conveyor'
-        ? new THREE.BoxGeometry(hz.width ?? 4.2, 0.12, hz.depth ?? 20)
-        : new THREE.CylinderGeometry(hz.radius, hz.radius, 0.08, 40);
+        ? new THREE.BoxGeometry(hz.width ?? 4.2, 0.14, hz.depth ?? 20)
+        : new THREE.CylinderGeometry(hz.radius, hz.radius, 0.09, 40);
 
     const hzMat =
       hz.kind === 'water' || hz.kind === 'current'
         ? new THREE.MeshPhysicalMaterial({
-            color: hzColor,
-            metalness: 0.15,
-            roughness: 0.08,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.05,
-            transparent: true,
-            opacity: 0.56,
-            envMapIntensity: 2.2
+            color: hzColor, metalness: 0.12, roughness: 0.08, clearcoat: 1.0,
+            transparent: true, opacity: 0.56, envMapIntensity: 1.5
           })
         : hz.kind === 'lava'
         ? new THREE.MeshPhysicalMaterial({
-            color: '#ff3b0a',
-            emissive: '#ff5514',
-            emissiveIntensity: 1.2,
-            roughness: 0.35,
-            transparent: true,
-            opacity: 0.6
+            color: '#ff4212', emissive: '#ff661a', emissiveIntensity: 1.15,
+            roughness: 0.35, transparent: true, opacity: 0.68
           })
         : hz.kind === 'conveyor'
-        ? new THREE.MeshPhysicalMaterial({
-            map: hazardTex,
-            color: '#c9a66b',
-            metalness: 0.65,
-            roughness: 0.42,
-            transparent: true,
-            opacity: 0.85
+        ? new THREE.MeshStandardMaterial({
+            map: hazardTex, color: '#e6c48a', metalness: 0.4, roughness: 0.5,
+            transparent: true, opacity: 0.92
           })
         : new THREE.MeshBasicMaterial({
-            color: hzColor,
-            transparent: true,
-            opacity: 0.25
+            color: hzColor, transparent: true, opacity: 0.28
           });
 
     const mesh = new THREE.Mesh(geo, hzMat);
-    mesh.position.set(hz.x, 0.05, hz.z);
+    mesh.position.set(hz.x, 0.06, hz.z);
     group.add(mesh);
 
     const border = new THREE.Mesh(
-      new THREE.RingGeometry(hz.radius - 0.22, hz.radius + 0.08, 44),
-      new THREE.MeshBasicMaterial({ color: hzColor, side: THREE.DoubleSide, transparent: true, opacity: 0.7 })
+      new THREE.RingGeometry(hz.radius - 0.24, hz.radius + 0.1, 44),
+      new THREE.MeshBasicMaterial({ color: hzColor, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
     );
     border.rotation.x = -Math.PI / 2;
-    border.position.set(hz.x, 0.07, hz.z);
+    border.position.set(hz.x, 0.08, hz.z);
     border.visible = hz.kind !== 'conveyor';
     group.add(border);
 
@@ -579,18 +403,13 @@ export function buildArenaEnvironment(arena: ArenaDef, scene: THREE.Scene): Aren
     if (hz.kind === 'crusher') {
       crusher = new THREE.Mesh(
         new THREE.CylinderGeometry(hz.radius * 0.85, hz.radius * 0.85, 3.2, 20),
-        new THREE.MeshPhysicalMaterial({
-          map: hazardTex,
-          normalMap: armorPBR.normalMap,
-          color: '#7a828e',
-          metalness: 0.82,
-          roughness: 0.34,
-          envMapIntensity: 1.6
+        new THREE.MeshStandardMaterial({
+          map: hazardTex, normalMap: armorPBR.normalMap, color: '#8f9aa8', metalness: 0.62, roughness: 0.38
         })
       );
       const rod = new THREE.Mesh(
         new THREE.CylinderGeometry(0.45, 0.45, 9.0, 14),
-        new THREE.MeshPhysicalMaterial({ color: '#dde5ee', metalness: 0.98, roughness: 0.08, envMapIntensity: 2.3 })
+        new THREE.MeshStandardMaterial({ color: '#e2eaf2', metalness: 0.94, roughness: 0.14 })
       );
       rod.position.y = 6.0;
       crusher.add(rod);
@@ -602,16 +421,91 @@ export function buildArenaEnvironment(arena: ArenaDef, scene: THREE.Scene): Aren
     hazardMeshes.push({ mesh, border, crusher, id: hz.id, kind: hz.kind });
   }
 
-  // Exterior depth ground
-  if (arena.surfaceType !== 'sky') {
-    const groundExt = new THREE.Mesh(
-      new THREE.PlaneGeometry(260, 260),
-      new THREE.MeshStandardMaterial({ color: arena.fogColor, roughness: 0.94 })
-    );
-    groundExt.rotation.x = -Math.PI / 2;
-    groundExt.position.y = -2.2;
-    group.add(groundExt);
+  // Atmospheric themed particle systems (embers, snow, sparks, dust, wind wisps, underwater bubbles!)
+  const pCount = arena.surfaceType === 'ice' ? 320 : arena.surfaceType === 'volcanic' ? 260 : 200;
+  const pPos = new Float32Array(pCount * 3);
+  const pVel = new Float32Array(pCount * 3);
+  const span = arena.radius * 2.2;
+  for (let i = 0; i < pCount; i++) {
+    pPos[i * 3] = (Math.random() - 0.5) * span;
+    pPos[i * 3 + 1] = Math.random() * 26;
+    pPos[i * 3 + 2] = (Math.random() - 0.5) * span;
+    if (arena.surfaceType === 'volcanic') {
+      pVel[i * 3] = (Math.random() - 0.5) * 1.4;
+      pVel[i * 3 + 1] = 2.2 + Math.random() * 2.6; // rising embers
+      pVel[i * 3 + 2] = (Math.random() - 0.5) * 1.4;
+    } else if (arena.surfaceType === 'ice') {
+      pVel[i * 3] = 1.6 + Math.random() * 1.5;
+      pVel[i * 3 + 1] = -(2.4 + Math.random() * 2.0); // falling snow
+      pVel[i * 3 + 2] = (Math.random() - 0.5) * 1.2;
+    } else if (arena.surfaceType === 'hydro') {
+      pVel[i * 3] = (Math.random() - 0.5) * 0.6;
+      pVel[i * 3 + 1] = 1.6 + Math.random() * 1.8; // rising bubbles
+      pVel[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
+    } else if (arena.surfaceType === 'sky') {
+      pVel[i * 3] = 5.0 + Math.random() * 3.0; // high-altitude wind wisps
+      pVel[i * 3 + 1] = (Math.random() - 0.5) * 0.4;
+      pVel[i * 3 + 2] = (Math.random() - 0.5) * 1.0;
+    } else {
+      pVel[i * 3] = (Math.random() - 0.5) * 1.8;
+      pVel[i * 3 + 1] = (Math.random() - 0.5) * 0.9;
+      pVel[i * 3 + 2] = (Math.random() - 0.5) * 1.8;
+    }
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  const pCol =
+    arena.surfaceType === 'volcanic' ? '#ff9632'
+    : arena.surfaceType === 'ice' ? '#f0fbff'
+    : arena.surfaceType === 'electric' ? '#68f0ff'
+    : arena.surfaceType === 'hydro' ? '#aefbff'
+    : arena.surfaceType === 'sky' ? '#ffffff'
+    : '#f0cc8a';
+  const envParticles = new THREE.Points(
+    pGeo,
+    new THREE.PointsMaterial({
+      color: pCol,
+      size: arena.surfaceType === 'ice' ? 0.36 : 0.28,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    })
+  );
+  group.add(envParticles);
+
+  return { group, hazardMeshes, rotors, animatedProps, envParticles, envParticleVel: pVel, surfaceType: arena.surfaceType };
+}
+
+export function animateArenaEnvironment(env: ArenaHandles, time: number, dt: number) {
+  if (env.envParticles && env.envParticleVel) {
+    const pos = env.envParticles.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    const vel = env.envParticleVel;
+    const wrap = 38;
+    for (let i = 0; i < pos.count; i++) {
+      let x = arr[i * 3] + vel[i * 3] * dt;
+      let y = arr[i * 3 + 1] + vel[i * 3 + 1] * dt;
+      let z = arr[i * 3 + 2] + vel[i * 3 + 2] * dt;
+      if (y > 26) y = 0.2;
+      if (y < 0.0) y = 25.5;
+      if (x > wrap) x = -wrap;
+      if (x < -wrap) x = wrap;
+      if (z > wrap) z = -wrap;
+      if (z < -wrap) z = wrap;
+      arr[i * 3] = x;
+      arr[i * 3 + 1] = y;
+      arr[i * 3 + 2] = z;
+    }
+    pos.needsUpdate = true;
   }
 
-  return { group, hazardMeshes, rotors, animatedProps };
+  // Gently orbit fish schools outside Hydrocore Reactor dome!
+  for (let i = 0; i < env.animatedProps.length; i++) {
+    const obj = env.animatedProps[i];
+    if (obj.name.startsWith('HC_Fish_')) {
+      const a = time * 0.14 + i * 0.02;
+      obj.position.y += Math.sin(time * 2.1 + i) * 0.008;
+      obj.rotation.y = Math.sin(time * 3.0 + i) * 0.12 + a * 0.002;
+    }
+  }
 }

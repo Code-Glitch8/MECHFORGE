@@ -1,14 +1,28 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { getComponent } from '../game/catalog';
 import { buildHangarEnvironment, type HangarHandles } from '../game/hangarScene';
-import { animateRobotRig, buildComponentMesh, buildRobotRig, disposeObject, type RobotRig } from '../game/meshFactory';
+import {
+  animateRobotRig,
+  buildComponentMesh,
+  buildGhostComponentMesh,
+  buildRobotRig,
+  disposeObject,
+  preloadRobotParts,
+  subscribeRobotPartsReady,
+  type RobotRig
+} from '../game/meshFactory';
 import { buildRealisticEnvironment } from '../game/textures';
 import type { RobotDesign } from '../game/types';
 
 interface RobotViewportProps {
   design?: RobotDesign;
   previewComponentId?: string | null;
+  ghostComponentId?: string | null;
+  ghostMountId?: string | null;
+  ghostCompatible?: boolean;
+  ghostReplacing?: boolean;
   autoRotate?: boolean;
   showHangar?: boolean;
   interactive?: boolean;
@@ -20,6 +34,10 @@ interface RobotViewportProps {
 export function RobotViewport({
   design,
   previewComponentId,
+  ghostComponentId,
+  ghostMountId,
+  ghostCompatible = true,
+  ghostReplacing = false,
   autoRotate = true,
   showHangar = true,
   interactive = true,
@@ -29,12 +47,20 @@ export function RobotViewport({
 }: RobotViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<RobotRig | null>(null);
+  const ghostMeshRef = useRef<THREE.Object3D | null>(null);
   const previewMeshRef = useRef<THREE.Object3D | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const hangarRef = useRef<HangarHandles | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const equipAnimRef = useRef<number>(0);
+  const [partsTick, setPartsTick] = useState(0);
+
+  // Trigger rig rebuild automatically once Blender mechforge_parts.glb finishes loading!
+  useEffect(() => {
+    preloadRobotParts().catch(() => {});
+    return subscribeRobotPartsReady(() => setPartsTick((n) => n + 1));
+  }, []);
 
   useEffect(() => {
     equipAnimRef.current = 1.0;
@@ -54,27 +80,28 @@ export function RobotViewport({
     renderer.shadowMap.enabled = graphicsQuality !== 'low';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.24;
+    renderer.toneMappingExposure = 1.12;
     el.innerHTML = '';
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#101722');
-    scene.fog = new THREE.FogExp2('#101722', showHangar ? 0.02 : 0.014);
+    scene.background = new THREE.Color('#273549');
+    scene.fog = new THREE.FogExp2('#2e4057', showHangar ? 0.011 : 0.01);
     const envMap = buildRealisticEnvironment(renderer, {
-      topColor: '#122033',
-      horizonColor: '#4c6d91',
-      groundColor: '#1c1815',
-      keyColor: '#fff3de',
-      rimColor: '#56c2ff'
+      topColor: '#4c75a6',
+      horizonColor: '#b8d4ed',
+      groundColor: '#4e5d70',
+      keyColor: '#fff8ec',
+      rimColor: '#76d4ff',
+      warmth: 1.05
     });
     scene.environment = envMap.texture;
-    scene.environmentIntensity = 1.05;
+    scene.environmentIntensity = 0.85;
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(40, (el.clientWidth || 800) / Math.max(1, el.clientHeight || 600), 0.1, 140);
     if (cameraPreset === 'menu') {
-      camera.position.set(5.2, 3.4, 8.0);
+      camera.position.set(5.4, 3.2, 8.2);
     } else if (cameraPreset === 'inspect') {
       camera.position.set(3.4, 2.2, 4.2);
     } else {
@@ -95,15 +122,16 @@ export function RobotViewport({
     controls.autoRotateSpeed = 0.85;
     controlsRef.current = controls;
 
-    // Industrial Hangar 3-Point Studio Lighting + Cool Fill
-    const hemi = new THREE.HemisphereLight('#c8ddf2', '#3a3026', 1.15);
+    // Bright Balanced Aerospace Hangar 3-Point + Bounce Lighting
+    const hemi = new THREE.HemisphereLight('#dceeff', '#685f56', 1.48);
     scene.add(hemi);
 
-    const key = new THREE.DirectionalLight('#fff4e0', 2.8);
-    key.position.set(7, 11, 8);
+    const key = new THREE.DirectionalLight('#fff6e5', 2.45);
+    key.position.set(7.5, 12, 8.5);
     key.castShadow = graphicsQuality !== 'low';
     key.shadow.mapSize.width = graphicsQuality === 'high' ? 2048 : 1024;
     key.shadow.mapSize.height = graphicsQuality === 'high' ? 2048 : 1024;
+    key.shadow.bias = -0.0004;
     key.shadow.camera.near = 1;
     key.shadow.camera.far = 36;
     const sc = 8;
@@ -113,13 +141,17 @@ export function RobotViewport({
     key.shadow.camera.bottom = -sc;
     scene.add(key);
 
-    const rim = new THREE.DirectionalLight('#64c8fa', 1.9);
-    rim.position.set(-7, 5, -7);
+    const rim = new THREE.DirectionalLight('#7ad6ff', 1.42);
+    rim.position.set(-7.5, 5.5, -7);
     scene.add(rim);
 
-    const warmUnder = new THREE.PointLight('#f0a832', 2.4, 14);
-    warmUnder.position.set(1.2, 1.5, 4.2);
-    scene.add(warmUnder);
+    const warmFill = new THREE.PointLight('#ffbd69', 1.9, 18);
+    warmFill.position.set(2.4, 2.2, 5.2);
+    scene.add(warmFill);
+
+    const bounceFill = new THREE.DirectionalLight('#b4d0ed', 0.72);
+    bounceFill.position.set(0, -4, 6);
+    scene.add(bounceFill);
 
     if (showHangar) {
       const hangar = buildHangarEnvironment();
@@ -128,7 +160,7 @@ export function RobotViewport({
     } else {
       const pad = new THREE.Mesh(
         new THREE.CylinderGeometry(3.2, 3.5, 0.25, 48),
-        new THREE.MeshPhysicalMaterial({ color: '#222d3c', metalness: 0.88, roughness: 0.26, clearcoat: 0.35, envMapIntensity: 1.75 })
+        new THREE.MeshPhysicalMaterial({ color: '#4c5f76', metalness: 0.42, roughness: 0.44, clearcoat: 0.18, envMapIntensity: 0.9 })
       );
       pad.position.y = -0.12;
       pad.receiveShadow = true;
@@ -155,19 +187,20 @@ export function RobotViewport({
 
       if (hangarRef.current) {
         hangarRef.current.turntable.rotation.y = showHangar && cameraPreset === 'menu' ? t * 0.14 : 0;
-        hangarRef.current.particles.rotation.y = t * 0.02;
+        hangarRef.current.particles.rotation.y = t * 0.018;
         hangarRef.current.crane.position.x = Math.sin(t * 0.16) * 2.5;
         hangarRef.current.beacons.forEach((b, i) => {
           const mat = b.material as THREE.MeshBasicMaterial;
-          mat.color.setHex(Math.sin(t * 3 + i * 1.4) > 0.2 ? 0xffa838 : 0x5c3610);
+          mat.color.setHex(Math.sin(t * 3 + i * 1.4) > 0.2 ? 0xffb838 : 0x805018);
         });
       }
 
       if (rigRef.current) {
-        animateRobotRig(rigRef.current, t, 0, false, 0.12);
+        // Keep shieldAlpha = 0 at idle in hangar so robot silhouette stays sharp & uncluttered!
+        animateRobotRig(rigRef.current, t, 0, false, 0);
         if (equipAnimRef.current > 0.005) {
           equipAnimRef.current *= 0.86;
-          const scPulse = 1 + Math.sin(equipAnimRef.current * Math.PI) * 0.06;
+          const scPulse = 1 + Math.sin(equipAnimRef.current * Math.PI) * 0.055;
           rigRef.current.root.scale.setScalar(scPulse);
         } else {
           rigRef.current.root.scale.setScalar(1);
@@ -175,6 +208,14 @@ export function RobotViewport({
         if (hangarRef.current && cameraPreset === 'menu') {
           rigRef.current.root.rotation.y = t * 0.14;
         }
+      }
+
+      if (ghostMeshRef.current) {
+        const gm = ghostMeshRef.current.userData.ghostMat as THREE.MeshBasicMaterial | undefined;
+        const em = ghostMeshRef.current.userData.edgeMat as THREE.LineBasicMaterial | undefined;
+        const pulse = 0.34 + Math.sin(t * 4.2) * 0.12;
+        if (gm) gm.opacity = pulse;
+        if (em) em.opacity = Math.min(0.96, pulse + 0.52);
       }
 
       if (previewMeshRef.current) {
@@ -196,6 +237,11 @@ export function RobotViewport({
         disposeObject(rigRef.current.root);
         rigRef.current = null;
       }
+      if (ghostMeshRef.current) {
+        ghostMeshRef.current.parent?.remove(ghostMeshRef.current);
+        disposeObject(ghostMeshRef.current);
+        ghostMeshRef.current = null;
+      }
       if (previewMeshRef.current) {
         disposeObject(previewMeshRef.current);
         previewMeshRef.current = null;
@@ -206,7 +252,7 @@ export function RobotViewport({
     };
   }, [showHangar, interactive, autoRotate, cameraPreset, graphicsQuality]);
 
-  // Swap robot rig whenever design changes
+  // Swap robot rig whenever design OR Blender GLB parts finish loading
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -248,12 +294,61 @@ export function RobotViewport({
       rigRef.current = rig;
       if (controlsRef.current) controlsRef.current.target.set(0, rig.baseGroundOffset + 0.15, 0);
     }
-  }, [design, previewComponentId, showHangar]);
+  }, [design, previewComponentId, showHangar, partsTick]);
+
+  // Mount / update transparent Ghost Component Preview right on the equipped robot!
+  useEffect(() => {
+    const rig = rigRef.current;
+    if (ghostMeshRef.current) {
+      ghostMeshRef.current.parent?.remove(ghostMeshRef.current);
+      disposeObject(ghostMeshRef.current);
+      ghostMeshRef.current = null;
+    }
+    if (!rig || !design || previewComponentId || !ghostComponentId) return;
+
+    const gDef = getComponent(ghostComponentId);
+    const chassisDef = getComponent(design.chassisId);
+    const ghostColor = !ghostCompatible ? '#ff5252' : ghostReplacing ? '#ffb038' : '#38e8ff';
+    const ghost = buildGhostComponentMesh(ghostComponentId, ghostColor, 0.38);
+
+    // Choose the exact compatible mount location on the current chassis
+    let targetMountId = ghostMountId;
+    if (!targetMountId) {
+      if (gDef.category === 'chassis') targetMountId = 'core';
+      else if (gDef.category === 'movement') targetMountId = 'movement';
+      else if (gDef.category === 'weapon') targetMountId = 'primary';
+      else if (gDef.category === 'defence') targetMountId = 'defence';
+      else if (gDef.category === 'sensor') targetMountId = 'sensor';
+      else if (gDef.category === 'utility') targetMountId = 'utility';
+      else if (gDef.category === 'special') targetMountId = 'special';
+      else targetMountId = 'enhancement';
+    }
+
+    if (!ghostCompatible) {
+      // Float clearly beside the robot rather than mis-attaching an incompatible part
+      ghost.position.set(2.3, 0.4, 0.6);
+      rig.bodyGroup.add(ghost);
+    } else if (targetMountId === 'core' || gDef.category === 'chassis') {
+      ghost.position.set(0, 0, 0);
+      ghost.scale.setScalar(1.03);
+      rig.bodyGroup.add(ghost);
+    } else {
+      const mp = chassisDef.mountPoints?.find((m) => m.id === targetMountId);
+      const pos = mp?.position ?? [0, 0.2, 0];
+      ghost.position.set(pos[0], pos[1], pos[2]);
+      if (mp?.rotation) ghost.rotation.set(mp.rotation[0], mp.rotation[1], mp.rotation[2]);
+      if (gDef.category === 'enhancement') ghost.scale.setScalar(0.84);
+      else ghost.scale.setScalar(1.04); // slight margin so outline clearly frames replacement parts
+      rig.bodyGroup.add(ghost);
+    }
+
+    ghostMeshRef.current = ghost;
+  }, [design, previewComponentId, ghostComponentId, ghostMountId, ghostCompatible, ghostReplacing, partsTick]);
 
   return (
     <div
       ref={containerRef}
-      style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden', background: '#0c1118' }}
+      style={{ width: '100%', height: '100%', position: 'relative', overflow: 'hidden', background: '#1e2b3c' }}
     />
   );
 }

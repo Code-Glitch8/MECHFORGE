@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { getArena } from '../game/arenas';
 import { soundEngine } from '../game/audio';
-import { buildArenaEnvironment } from '../game/hangarScene';
+import { animateArenaEnvironment, buildArenaEnvironment } from '../game/hangarScene';
 import { PracticeSimulation, type PlayerInputState } from '../game/manualSim';
-import { animateRobotRig, buildRobotRig, disposeObject, type RobotRig } from '../game/meshFactory';
+import { animateRobotRig, buildRobotRig, disposeObject, preloadRobotParts, subscribeRobotPartsReady, type RobotRig } from '../game/meshFactory';
 import { computeRobotStats, ensureAbilitySlots, formatKeyCode } from '../game/stats';
 import { buildRealisticEnvironment } from '../game/textures';
+import { CombatVfxSystem } from '../game/vfxSystem';
 import type { ArenaId, GameSettings, MatchMode, MatchStanding, RobotDesign } from '../game/types';
 import { Crosshair, Pause, Play, RotateCcw, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
 
@@ -72,16 +73,6 @@ interface HudData {
   spreadPx: number;
   pointerLocked: boolean;
   practiceDmg: number;
-}
-
-interface VfxItem {
-  mesh: THREE.Object3D;
-  life: number;
-  maxLife: number;
-  kind: 'beam' | 'ring' | 'spark';
-  vx?: number;
-  vy?: number;
-  vz?: number;
 }
 
 export function ManualArenaView({
@@ -216,7 +207,7 @@ export function ManualArenaView({
     renderer.shadowMap.enabled = settings.graphicsQuality !== 'low';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.12;
     el.innerHTML = '';
     el.appendChild(renderer.domElement);
 
@@ -229,26 +220,30 @@ export function ManualArenaView({
       rimColor: arena.accentColor
     });
     scene.environment = envMap.texture;
-    scene.environmentIntensity = 0.95;
+    scene.environmentIntensity = 0.85;
 
-    const camera = new THREE.PerspectiveCamera(58, (el.clientWidth || 1000) / Math.max(1, el.clientHeight || 640), 0.2, 260);
-    const hemi = new THREE.HemisphereLight(arena.ambientColor, '#1a1d24', arena.ambientIntensity);
+    const camera = new THREE.PerspectiveCamera(58, (el.clientWidth || 1000) / Math.max(1, el.clientHeight || 640), 0.2, 360);
+    const hemi = new THREE.HemisphereLight(arena.ambientColor, '#4c4640', arena.ambientIntensity);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(arena.sunColor, arena.sunIntensity);
-    sun.position.set(22, 36, 18);
+    sun.position.set(22, 38, 18);
     sun.castShadow = settings.graphicsQuality !== 'low';
     sun.shadow.mapSize.width = settings.graphicsQuality === 'high' ? 2048 : 1024;
     sun.shadow.mapSize.height = settings.graphicsQuality === 'high' ? 2048 : 1024;
+    sun.shadow.bias = -0.0004;
     const sc = arena.radius + 4;
     sun.shadow.camera.left = -sc; sun.shadow.camera.right = sc; sun.shadow.camera.top = sc; sun.shadow.camera.bottom = -sc;
     scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(arena.accentColor, 1.15);
+    const rim = new THREE.DirectionalLight(arena.accentColor, 1.05);
     rim.position.set(-22, 14, -20);
     scene.add(rim);
 
     const env = buildArenaEnvironment(arena, scene);
     scene.add(env.group);
+
+    const vfx = new CombatVfxSystem(scene, settings.graphicsQuality, settings.reducedEffects);
+    preloadRobotParts().catch(() => {});
 
     // Local practice sim OR online rigs
     const sim = online ? null : new PracticeSimulation(playerDesign, playerName, arenaId);
@@ -270,10 +265,29 @@ export function ManualArenaView({
       }
     }
 
-    const projMeshes = new Map<number, THREE.Mesh>();
+    const projMeshes = new Map<number, THREE.Object3D>();
     const fieldMeshes = new Map<number, THREE.Mesh>();
-    const vfxList: VfxItem[] = [];
     let shake = 0;
+
+    // Hot-upgrade rigs if Blender parts finish loading while entering arena
+    const unsubParts = subscribeRobotPartsReady(() => {
+      const rebuildList = sim
+        ? sim.getAllActors().map((a) => ({ id: a.id, design: a.design, color: a.color }))
+        : online
+        ? online.roster
+        : [];
+      for (const item of rebuildList) {
+        const old = rigs.get(item.id);
+        const pos = old?.root.position.clone() ?? new THREE.Vector3();
+        const rotY = old?.root.rotation.y ?? 0;
+        if (old) { scene.remove(old.root); disposeObject(old.root); }
+        const fresh = buildRobotRig(item.design, item.color);
+        fresh.root.position.copy(pos);
+        fresh.root.rotation.y = rotY;
+        scene.add(fresh.root);
+        rigs.set(item.id, fresh);
+      }
+    });
 
     const pushFeed = (line: string) => {
       feedRef.current = [line, ...feedRef.current].slice(0, 5);
@@ -284,55 +298,26 @@ export function ManualArenaView({
       if (ev.kind === 'hit') {
         hitMarkerRef.current = 0.16;
         soundEngine.hit();
-        if (!settings.reducedEffects) {
-          for (let i = 0; i < 4; i++) {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), new THREE.MeshBasicMaterial({ color: ev.color || '#ffb83d' }));
-            m.position.set(ev.x, ev.y, ev.z);
-            scene.add(m);
-            vfxList.push({ mesh: m, life: 0.28, maxLife: 0.28, kind: 'spark', vx: (Math.random() - 0.5) * 12, vy: 2 + Math.random() * 8, vz: (Math.random() - 0.5) * 12 });
-          }
-        }
+        vfx.spawnImpact(ev.x, ev.y, ev.z, ev.color || '#ffb83d', arena.surfaceType, settings.reducedEffects ? 3 : 8);
       } else if (ev.kind === 'muzzle') {
         soundEngine.pulse();
+        vfx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.color || '#ffb83d', 1.0);
       } else if (ev.kind === 'special') {
         soundEngine.special();
         if (ev.text) pushFeed(`ABILITY: ${ev.text}`);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 1.0, 28), new THREE.MeshBasicMaterial({ color: ev.color || '#38bdf8', side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(ev.x, 0.25, ev.z);
-        ring.userData.targetScale = 5;
-        scene.add(ring);
-        vfxList.push({ mesh: ring, life: 0.42, maxLife: 0.42, kind: 'ring' });
+        vfx.spawnAbilityFx(ev.x, ev.y, ev.z, ev.color || '#38d8ff', ev.text || '');
       } else if (ev.kind === 'beam' && ev.tx !== undefined) {
         soundEngine.beam();
-        const s = new THREE.Vector3(ev.x, ev.y, ev.z);
-        const e = new THREE.Vector3(ev.tx, ev.ty, ev.tz);
-        const geo = new THREE.CylinderGeometry(0.14, 0.14, Math.max(0.2, s.distanceTo(e)), 8);
-        geo.rotateX(Math.PI / 2);
-        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: ev.color || '#ff8a3d', transparent: true, opacity: 0.92 }));
-        m.position.copy(s).add(e).multiplyScalar(0.5);
-        m.lookAt(e);
-        scene.add(m);
-        vfxList.push({ mesh: m, life: 0.2, maxLife: 0.2, kind: 'beam' });
+        vfx.spawnBeam(ev.x, ev.y, ev.z, ev.tx, ev.ty, ev.tz, ev.color || '#ff9c3d', 0.15, 0.26);
       } else if (ev.kind === 'shockwave' || ev.kind === 'blink') {
         soundEngine.hammer();
-        shake = Math.max(shake, 0.25);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 1.0, 32), new THREE.MeshBasicMaterial({ color: ev.color || '#ff6b2b', side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(ev.x, Math.max(0.18, ev.y), ev.z);
-        ring.userData.targetScale = ev.radius || 5;
-        scene.add(ring);
-        vfxList.push({ mesh: ring, life: 0.45, maxLife: 0.45, kind: 'ring' });
+        shake = Math.max(shake, 0.22);
+        vfx.spawnRing(ev.x, Math.max(0.2, ev.y), ev.z, ev.color || '#ff7b29', 0.5, ev.radius || 5.5, 0.45, false);
+        vfx.spawnImpact(ev.x, Math.max(0.3, ev.y), ev.z, ev.color || '#ff7b29', arena.surfaceType, 6);
       } else if (ev.kind === 'explosion') {
         soundEngine.explosion();
-        shake = Math.max(shake, 0.45);
-        const count = settings.reducedEffects ? 6 : 14;
-        for (let i = 0; i < count; i++) {
-          const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshBasicMaterial({ color: ev.color || '#ff7033' }));
-          m.position.set(ev.x, ev.y, ev.z);
-          scene.add(m);
-          vfxList.push({ mesh: m, life: 0.45, maxLife: 0.45, kind: 'spark', vx: (Math.random() - 0.5) * 16, vy: 4 + Math.random() * 10, vz: (Math.random() - 0.5) * 16 });
-        }
+        shake = Math.max(shake, 0.4);
+        vfx.spawnExplosion(ev.x, ev.y, ev.z, ev.color || '#ff7033', ev.radius || 5.2, settings.reducedEffects ? 6 : 16);
       }
     };
 
@@ -463,7 +448,11 @@ export function ManualArenaView({
         rig.root.rotation.y = a.facing;
         rig.root.visible = a.alive !== false;
         const spd = Math.hypot(a.vx || 0, a.vz || 0);
-        animateRobotRig(rig, elapsed, spd, (a.y || 0) > 0.4, (a.maxShield || 0) > 0 ? Math.max(0.08, (a.shield || 0) / Math.max(1, a.maxShield)) : 0);
+        const activeShield = a.shield > 0 && (a.id === myId ? (a.shield < a.maxShield * 0.99 && a.shield > 1) || a.phaseTimer > 0 : false);
+        animateRobotRig(rig, elapsed, spd, (a.y || 0) > 0.4, activeShield ? Math.min(1, a.shield / Math.max(1, a.maxShield)) : 0);
+        if (a.id === myId && !settings.reducedEffects) {
+          vfx.emitMovementTrail(a.x, a.y || 0, a.z, a.vx || 0, a.vz || 0, arena.surfaceType, Boolean(a.boostActive), (a.y || 0) > 0.45, dt);
+        }
         rig.chassisMaterials.forEach((m) => {
           m.transparent = Boolean(a.stealth || a.stealthTimer > 0);
           m.opacity = m.transparent ? 0.3 : 1;
@@ -492,21 +481,24 @@ export function ManualArenaView({
       for (const rt of env.rotors) {
         rt.mesh.rotation.y += rt.rotSpeed * dt;
       }
+      animateArenaEnvironment(env, elapsed, dt);
 
-      // Sync projectiles
+      // Sync distinctive sci-fi projectiles (tracers, energy bolts, missiles, cryo shards, discs, melee arcs!)
       const liveP = new Set<number>();
       for (const p of projList) {
         liveP.add(p.id);
         let mesh = projMeshes.get(p.id);
         if (!mesh) {
-          mesh = new THREE.Mesh(
-            p.kind === 'disc' ? new THREE.CylinderGeometry(0.6, 0.6, 0.1, 16) : new THREE.SphereGeometry(p.kind === 'rocket' ? 0.34 : 0.24, 8, 8),
-            new THREE.MeshBasicMaterial({ color: p.color || '#ffb83d' })
-          );
+          mesh = vfx.createProjectileVisual(p.kind || 'pulse', p.color || '#ffb83d');
           scene.add(mesh);
           projMeshes.set(p.id, mesh);
         }
         mesh.position.set(p.x, p.y, p.z);
+        if (p.kind === 'disc') {
+          mesh.rotation.y += 0.35;
+        } else if (p.vx || p.vz) {
+          mesh.lookAt(p.x + (p.vx || 0), p.y + (p.vy || 0), p.z + (p.vz || 0));
+        }
       }
       for (const [id, mesh] of projMeshes) {
         if (!liveP.has(id)) { scene.remove(mesh); disposeObject(mesh); projMeshes.delete(id); }
@@ -518,7 +510,7 @@ export function ManualArenaView({
         liveF.add(f.id);
         let mesh = fieldMeshes.get(f.id);
         if (!mesh) {
-          const col = f.kind === 'gravity' ? '#4b86b4' : f.kind === 'cryo' ? '#7be0ff' : '#d49d3a';
+          const col = f.kind === 'gravity' ? '#4b9cf0' : f.kind === 'cryo' ? '#68ecff' : '#ffb838';
           mesh = new THREE.Mesh(
             new THREE.CylinderGeometry(f.radius || 5, f.radius || 5, f.kind === 'decoy' ? 2.5 : 0.4, 24),
             new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.3 })
@@ -533,25 +525,8 @@ export function ManualArenaView({
         if (!liveF.has(id)) { scene.remove(mesh); disposeObject(mesh); fieldMeshes.delete(id); }
       }
 
-      // Update VFX
-      for (let i = vfxList.length - 1; i >= 0; i--) {
-        const v = vfxList[i];
-        v.life -= dt;
-        if (v.life <= 0) { scene.remove(v.mesh); disposeObject(v.mesh); vfxList.splice(i, 1); continue; }
-        const pct = v.life / v.maxLife;
-        if (v.kind === 'beam') ((v.mesh as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = pct;
-        else if (v.kind === 'ring') {
-          const s = (1 - pct) * (v.mesh.userData.targetScale || 5) + 0.5;
-          v.mesh.scale.set(s, s, 1);
-          ((v.mesh as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = pct * 0.85;
-        } else {
-          v.mesh.position.x += (v.vx ?? 0) * dt;
-          v.mesh.position.y += (v.vy ?? 0) * dt;
-          v.mesh.position.z += (v.vz ?? 0) * dt;
-          v.vy = (v.vy ?? 0) - 22 * dt;
-          v.mesh.scale.setScalar(pct);
-        }
-      }
+      // Update pooled Combat VFX
+      vfx.update(dt);
 
       // Collision-aware Third-Person Chase Camera
       if (myActor) {
@@ -630,6 +605,8 @@ export function ManualArenaView({
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      unsubParts();
+      vfx.dispose();
       if (document.pointerLockElement) document.exitPointerLock();
       envMap.dispose();
       for (const r of rigs.values()) disposeObject(r.root);
@@ -643,7 +620,10 @@ export function ManualArenaView({
 
   const requestLock = () => {
     if (!paused && containerRef.current?.firstElementChild) {
-      try { (containerRef.current.firstElementChild as HTMLElement).requestPointerLock?.(); } catch { /* ignore */ }
+      try {
+        const res = (containerRef.current.firstElementChild as HTMLElement).requestPointerLock?.() as unknown as Promise<void> | undefined;
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch { /* ignore */ }
     }
   };
 
@@ -807,20 +787,20 @@ export function ManualArenaView({
             </div>
           </div>
 
-          {/* ONLY Installed Weapons & Assigned Abilities */}
-          <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', justifyContent: 'center' }}>
+          {/* ONLY Installed Weapons & Assigned Abilities — kept cleanly on a single horizontal row */}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'stretch', maxWidth: 'calc(100% - 460px)' }}>
             {primaryPart && (
-              <div className="mf-panel" style={{ padding: '7px 10px', minWidth: 88, borderBottom: `2px solid ${hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
-                <div className="font-mono" style={{ fontSize: 9, color: '#ffb83d' }}>{formatKeyCode(kb.primary)} / J</div>
-                <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>Primary</div>
-                <div className="font-mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>{hud.primaryCd > 0.05 ? `${hud.primaryCd.toFixed(1)}s` : 'READY'}</div>
+              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 108, borderBottom: `2px solid ${hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
+                <div className="font-mono" style={{ fontSize: 9, color: '#ffb83d', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.primary)} / J</div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Primary</div>
+                <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{hud.primaryCd > 0.05 ? `${hud.primaryCd.toFixed(1)}s` : 'READY'}</div>
               </div>
             )}
             {secondaryPart && (
-              <div className="mf-panel" style={{ padding: '7px 10px', minWidth: 88, borderBottom: `2px solid ${hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
-                <div className="font-mono" style={{ fontSize: 9, color: '#8cd8f5' }}>{formatKeyCode(kb.secondary)} / K</div>
-                <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>Secondary</div>
-                <div className="font-mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>{hud.secondaryCd > 0.05 ? `${hud.secondaryCd.toFixed(1)}s` : 'READY'}</div>
+              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 108, borderBottom: `2px solid ${hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
+                <div className="font-mono" style={{ fontSize: 9, color: '#8cd8f5', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.secondary)} / K</div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Secondary</div>
+                <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{hud.secondaryCd > 0.05 ? `${hud.secondaryCd.toFixed(1)}s` : 'READY'}</div>
               </div>
             )}
             {equippedAbilities.map((ab, idx) => {
@@ -833,15 +813,17 @@ export function ManualArenaView({
                   key={ab.id}
                   className="mf-panel"
                   style={{
-                    padding: '7px 10px',
-                    minWidth: 94,
+                    padding: '6px 9px',
+                    minWidth: 78,
+                    flex: '1 1 0',
+                    maxWidth: 118,
                     opacity: cd > 0.05 || !enoughEn || hud.overheated ? 0.65 : 1,
                     borderBottom: `2px solid ${cd > 0.05 ? '#6f8096' : ab.color}`
                   }}
                 >
-                  <div className="font-mono" style={{ fontSize: 9, color: ab.color }}>{formatKeyCode(keyCode)} ({idx + 1})</div>
-                  <div style={{ fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>{ab.name}</div>
-                  <div className="font-mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                  <div className="font-mono" style={{ fontSize: 9, color: ab.color, whiteSpace: 'nowrap' }}>{formatKeyCode(keyCode)} ({idx + 1})</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ab.name}</div>
+                  <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
                     {cd > 0.05 ? `${cd.toFixed(1)}s` : !enoughEn ? 'LOW EN' : `${Math.round(ab.energyCost)} MW`}
                   </div>
                 </div>

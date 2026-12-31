@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { CATEGORIES, COMPONENTS } from '../game/catalog';
+import { CATEGORIES, COMPONENTS, getComponent } from '../game/catalog';
 import { isPartCompatible } from '../game/stats';
 import type { ComponentCategory, ComponentDef, PlayerProfile, Rarity, RobotDesign } from '../game/types';
-import { Search, ShoppingBag, X } from 'lucide-react';
-import { ComponentCard } from './ComponentCard';
+import { Eye, Lock, Search, ShoppingBag, ShoppingCart, X } from 'lucide-react';
+import { CATEGORY_META, ComponentCard } from './ComponentCard';
 import { RobotViewport } from './RobotViewport';
 
 interface MarketViewProps {
@@ -22,6 +22,8 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
   const [maxWeight, setMaxWeight] = useState(120);
   const [maxEnergy, setMaxEnergy] = useState(40);
   const [onlyCompatible, setOnlyCompatible] = useState(false);
+  const [selectedGhostDef, setSelectedGhostDef] = useState<ComponentDef | null>(null);
+  const [weaponSlot, setWeaponSlot] = useState<'primary' | 'secondary'>('primary');
   const [previewDef, setPreviewDef] = useState<ComponentDef | null>(null);
 
   const unlockedSet = useMemo(() => new Set(profile.unlockedParts), [profile.unlockedParts]);
@@ -43,13 +45,33 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
     });
   }, [search, category, rarity, unlockFilter, maxPrice, maxWeight, maxEnergy, onlyCompatible, unlockedSet, activeRobot]);
 
+  const ghostCompat = selectedGhostDef ? isPartCompatible(selectedGhostDef, activeRobot) : { ok: true };
+  const ghostMountId = selectedGhostDef
+    ? selectedGhostDef.category === 'chassis' ? 'core'
+      : selectedGhostDef.category === 'weapon' ? weaponSlot
+      : selectedGhostDef.category
+    : null;
+  const ghostReplacingPart = selectedGhostDef && ghostMountId
+    ? (() => {
+        const hit = activeRobot.parts.find((p) => p.mountId === ghostMountId);
+        return hit && hit.componentId !== selectedGhostDef.id ? getComponent(hit.componentId) : null;
+      })()
+    : null;
+
   return (
-    <div style={{ height: '100%', display: 'grid', gridTemplateColumns: '260px 1fr', overflow: 'hidden' }}>
-      <aside style={{ background: 'rgba(13,18,25,0.96)', borderRight: '1px solid var(--border-subtle)', padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div
+      style={{
+        height: '100%',
+        display: 'grid',
+        gridTemplateColumns: selectedGhostDef ? '240px 1fr 330px' : '250px 1fr',
+        overflow: 'hidden'
+      }}
+    >
+      <aside style={{ background: 'rgba(18,26,38,0.96)', borderRight: '1px solid var(--border-subtle)', padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <ShoppingBag size={18} color="#e69d1e" />
-            <h1 className="font-display" style={{ fontSize: 20, fontWeight: 700, letterSpacing: '0.08em' }}>PARTS MARKET</h1>
+            <ShoppingBag size={18} color="#f5a623" />
+            <h1 className="font-display" style={{ fontSize: 19, fontWeight: 700, letterSpacing: '0.08em' }}>PARTS MARKET</h1>
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
             {profile.unlockedParts.length} / {COMPONENTS.length} Components Unlocked
@@ -60,17 +82,17 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
         </div>
 
         <div>
-          <div className="mf-section-label" style={{ marginBottom: 6 }}>Search Catalog</div>
+          <div className="mf-section-label" style={{ marginBottom: 5 }}>Search Catalog</div>
           <div style={{ position: 'relative' }}>
             <Search size={14} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--text-muted)' }} />
-            <input className="mf-input" style={{ paddingLeft: 30 }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Beam, module, cryo..." />
+            <input className="mf-input" style={{ paddingLeft: 30 }} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Beam, cryo, radar..." />
           </div>
         </div>
 
         <div>
-          <div className="mf-section-label" style={{ marginBottom: 6 }}>Category</div>
+          <div className="mf-section-label" style={{ marginBottom: 5 }}>Category</div>
           <select className="mf-select" value={category} onChange={(e) => setCategory(e.target.value as ComponentCategory | 'all')}>
-            <option value="all">All 8 Categories (80)</option>
+            <option value="all">All 8 Categories ({COMPONENTS.length})</option>
             {CATEGORIES.map((c) => (
               <option key={c.id} value={c.id}>{c.label} ({c.count})</option>
             ))}
@@ -78,7 +100,7 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
         </div>
 
         <div>
-          <div className="mf-section-label" style={{ marginBottom: 6 }}>Rarity</div>
+          <div className="mf-section-label" style={{ marginBottom: 5 }}>Rarity</div>
           <select className="mf-select" value={rarity} onChange={(e) => setRarity(e.target.value as Rarity | 'all')}>
             <option value="all">All Rarities</option>
             <option value="common">Common</option>
@@ -90,7 +112,7 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
         </div>
 
         <div>
-          <div className="mf-section-label" style={{ marginBottom: 6 }}>Unlock Status</div>
+          <div className="mf-section-label" style={{ marginBottom: 5 }}>Unlock Status</div>
           <div style={{ display: 'flex', gap: 4 }}>
             {(['all', 'locked', 'owned'] as const).map((s) => (
               <button key={s} className={`mf-btn mf-btn-sm ${unlockFilter === s ? 'mf-btn-primary' : ''}`} style={{ flex: 1 }} onClick={() => setUnlockFilter(s)}>
@@ -134,28 +156,132 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
         </button>
       </aside>
 
-      <div style={{ overflowY: 'auto', padding: 18 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+      <div style={{ overflowY: 'auto', padding: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            Showing <b style={{ color: 'var(--text-primary)' }}>{filtered.length}</b> engineered modules
+            Showing <b style={{ color: 'var(--text-primary)' }}>{filtered.length}</b> of {COMPONENTS.length} modules • Click any card to ghost-preview on <b>{activeRobot.name}</b>
           </div>
           <div className="mf-stat-chip" style={{ color: '#f2c057' }}>BALANCE: {profile.credits} CR</div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 12 }}>
-          {filtered.map((def) => (
-            <ComponentCard
-              key={def.id}
-              def={def}
-              unlocked={unlockedSet.has(def.id)}
-              equipped={equippedSet.has(def.id)}
-              credits={profile.credits}
-              onPreview={setPreviewDef}
-              onBuy={onBuyComponent}
-              onEquip={onEquipComponent}
-            />
-          ))}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 11 }}>
+          {filtered.map((def) => {
+            const compat = isPartCompatible(def, activeRobot);
+            return (
+              <ComponentCard
+                key={def.id}
+                def={def}
+                unlocked={unlockedSet.has(def.id)}
+                equipped={equippedSet.has(def.id)}
+                selected={selectedGhostDef?.id === def.id}
+                compatible={compat.ok}
+                credits={profile.credits}
+                onSelect={(d) => setSelectedGhostDef((prev) => (prev?.id === d.id ? null : d))}
+                onPreview={setPreviewDef}
+                onBuy={onBuyComponent}
+                onEquip={onEquipComponent}
+              />
+            );
+          })}
         </div>
       </div>
+
+      {/* Right Dock: Transparent Live Ghost Preview on Active Mech (Selection does NOT equip or spend credits!) */}
+      {selectedGhostDef && (
+        <aside
+          style={{
+            background: 'rgba(18, 26, 38, 0.96)',
+            borderLeft: '1px solid var(--border-subtle)',
+            padding: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            overflowY: 'auto'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+            <div>
+              <span className="mf-badge" style={{ background: 'rgba(10,44,58,0.9)', color: '#7ef0ff', borderColor: 'rgba(56,232,255,0.5)' }}>
+                GHOST PREVIEW ON MECH
+              </span>
+              <div className="font-display" style={{ fontSize: 17, fontWeight: 700, color: CATEGORY_META[selectedGhostDef.category].color, marginTop: 4 }}>
+                {selectedGhostDef.name}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                {selectedGhostDef.typeLabel} • #{selectedGhostDef.index} of {COMPONENTS.length}
+              </div>
+            </div>
+            <button className="mf-btn mf-btn-sm mf-btn-ghost" onClick={() => setSelectedGhostDef(null)} title="Deselect preview">
+              <X size={15} />
+            </button>
+          </div>
+
+          <div style={{ height: 260, borderRadius: 6, overflow: 'hidden', border: `1px solid ${ghostCompat.ok ? 'rgba(56,232,255,0.45)' : 'rgba(255,82,82,0.5)'}` }}>
+            <RobotViewport
+              design={activeRobot}
+              ghostComponentId={selectedGhostDef.id}
+              ghostMountId={ghostMountId}
+              ghostCompatible={ghostCompat.ok}
+              ghostReplacing={Boolean(ghostReplacingPart)}
+              showHangar={false}
+              cameraPreset="inspect"
+              autoRotate={false}
+              interactive
+              graphicsQuality={profile.settings.graphicsQuality}
+            />
+          </div>
+
+          {selectedGhostDef.category === 'weapon' && (
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button className={`mf-btn mf-btn-sm ${weaponSlot === 'primary' ? 'mf-btn-cyan' : ''}`} style={{ flex: 1 }} onClick={() => setWeaponSlot('primary')}>
+                Primary (R)
+              </button>
+              <button className={`mf-btn mf-btn-sm ${weaponSlot === 'secondary' ? 'mf-btn-cyan' : ''}`} style={{ flex: 1 }} onClick={() => setWeaponSlot('secondary')}>
+                Secondary (L)
+              </button>
+            </div>
+          )}
+
+          <div className="mf-surface" style={{ padding: 9, fontSize: 11 }}>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 4 }}>
+              {!ghostCompat.ok ? (
+                <span className="mf-badge mf-tag-danger">INCOMPATIBLE</span>
+              ) : ghostReplacingPart ? (
+                <span className="mf-badge mf-tag-warn">REPLACES {ghostReplacingPart.name}</span>
+              ) : (
+                <span className="mf-badge mf-tag-ok">MOUNT: {ghostMountId?.toUpperCase()}</span>
+              )}
+            </div>
+            <div style={{ color: 'var(--text-secondary)' }}>{selectedGhostDef.description}</div>
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+              Selection is preview-only. Loadout & credits stay unchanged until you buy or equip.
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 'auto' }}>
+            <button className="mf-btn mf-btn-sm" onClick={() => setPreviewDef(selectedGhostDef)}>
+              <Eye size={13} /> Inspect Isolated 3D
+            </button>
+            {unlockedSet.has(selectedGhostDef.id) ? (
+              <button
+                className="mf-btn mf-btn-primary"
+                disabled={!ghostCompat.ok}
+                onClick={() => { onEquipComponent(selectedGhostDef); setSelectedGhostDef(null); }}
+              >
+                Equip on {activeRobot.name}
+              </button>
+            ) : (
+              <button
+                className="mf-btn mf-btn-cyan"
+                disabled={profile.credits < selectedGhostDef.price}
+                onClick={() => onBuyComponent(selectedGhostDef)}
+              >
+                {profile.credits >= selectedGhostDef.price ? <ShoppingCart size={13} /> : <Lock size={13} />}
+                Unlock ({selectedGhostDef.price} CR)
+              </button>
+            )}
+          </div>
+        </aside>
+      )}
 
       {previewDef && (
         <div className="mf-modal-backdrop" onClick={() => setPreviewDef(null)}>
@@ -164,7 +290,7 @@ export function MarketView({ profile, activeRobot, onBuyComponent, onEquipCompon
               <div>
                 <span className={`mf-badge mf-rarity-${previewDef.rarity}`}>{previewDef.rarity}</span>
                 <h3 className="font-display" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{previewDef.name}</h3>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{previewDef.typeLabel} • #{previewDef.index} of 80</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{previewDef.typeLabel} • #{previewDef.index} of {COMPONENTS.length}</div>
               </div>
               <button className="mf-btn mf-btn-sm mf-btn-ghost" onClick={() => setPreviewDef(null)}><X size={16} /></button>
             </div>

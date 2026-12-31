@@ -1,3 +1,4 @@
+import { EXTRA_COMPONENTS } from './catalogExtensions';
 import type { ComponentCategory, ComponentDef, MountPoint, TuningSpec } from './types';
 
 function t(
@@ -2514,6 +2515,10 @@ const UNCOMMON_IDS = new Set([
   'shield_capacitor', 'decoy_beacon'
 ]);
 
+for (const extra of EXTRA_COMPONENTS) {
+  COMPONENTS.push(extra);
+}
+
 for (const c of COMPONENTS) {
   if (ABILITY_ATTACHMENTS[c.id]) {
     c.abilityDef = ABILITY_ATTACHMENTS[c.id];
@@ -2527,15 +2532,17 @@ export const COMPONENT_BY_ID: Record<string, ComponentDef> = Object.fromEntries(
   COMPONENTS.map((c) => [c.id, c])
 );
 
+const countByCat = (cat: ComponentCategory) => COMPONENTS.filter((c) => c.category === cat).length;
+
 export const CATEGORIES: { id: ComponentCategory; label: string; shortLabel: string; count: number; description: string }[] = [
-  { id: 'chassis', label: 'Chassis & Core', shortLabel: 'Chassis', count: 8, description: 'Structural hull, mounting slots, weight ceiling, and base reactor.' },
-  { id: 'movement', label: 'Movement System', shortLabel: 'Movement', count: 12, description: 'Legs, wheels, treads, hover skirts, wings, and aerial lift.' },
-  { id: 'weapon', label: 'Combat Modules', shortLabel: 'Weapons', count: 16, description: 'Energy bolts, beams, homing pods, drones, cryo, and melee rigs.' },
-  { id: 'defence', label: 'Defensive Modules', shortLabel: 'Defence', count: 10, description: 'Armor plating, energy domes, directional walls, and self-repair.' },
-  { id: 'sensor', label: 'Sensors & Targeting', shortLabel: 'Sensors', count: 8, description: 'Radars, thermal IR, lidar sweep, and targeting stability.' },
-  { id: 'utility', label: 'Support & Utility', shortLabel: 'Utility', count: 8, description: 'Generators, cooling loops, repair drones, decoys, and salvage.' },
-  { id: 'special', label: 'Special Abilities', shortLabel: 'Special', count: 8, description: 'Active burst tech: dashes, blink, EMP, stealth, and overdrive.' },
-  { id: 'enhancement', label: 'Pilot Enhancements', shortLabel: 'Modules', count: 10, description: 'Stat-enhancement modules that tune speed, armor, aim, cooling, and cooldowns.' }
+  { id: 'chassis', label: 'Chassis & Core', shortLabel: 'Chassis', count: countByCat('chassis'), description: 'Structural hull, mounting slots, weight ceiling, and base reactor.' },
+  { id: 'movement', label: 'Movement System', shortLabel: 'Movement', count: countByCat('movement'), description: 'Legs, wheels, treads, hover skirts, wings, and aerial lift.' },
+  { id: 'weapon', label: 'Combat Modules', shortLabel: 'Weapons', count: countByCat('weapon'), description: 'Energy bolts, beams, homing pods, drones, cryo, and melee rigs.' },
+  { id: 'defence', label: 'Defensive Modules', shortLabel: 'Defence', count: countByCat('defence'), description: 'Armor plating, energy domes, directional walls, and self-repair.' },
+  { id: 'sensor', label: 'Sensors & Targeting', shortLabel: 'Sensors', count: countByCat('sensor'), description: 'Radars, thermal IR, lidar sweep, and targeting stability.' },
+  { id: 'utility', label: 'Support & Utility', shortLabel: 'Utility', count: countByCat('utility'), description: 'Generators, cooling loops, repair drones, decoys, and salvage.' },
+  { id: 'special', label: 'Special Abilities', shortLabel: 'Special', count: countByCat('special'), description: 'Active burst tech: dashes, blink, EMP, stealth, and overdrive.' },
+  { id: 'enhancement', label: 'Pilot Enhancements', shortLabel: 'Modules', count: countByCat('enhancement'), description: 'Stat-enhancement modules that tune speed, armor, aim, cooling, and cooldowns.' }
 ];
 
 export const STARTER_UNLOCKED_IDS = COMPONENTS.filter((c) => c.starter).map((c) => c.id);

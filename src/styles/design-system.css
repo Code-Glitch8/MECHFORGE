@@ -1,17 +1,17 @@
 :root {
-  /* Industrial Sci-Fi Palette — Restrained Gunmetal, Amber Steel, Cool Cyan Telemetry */
-  --bg-void: #080b0f;
-  --bg-hull: #0d1218;
-  --bg-panel: rgba(15, 21, 29, 0.88);
-  --bg-panel-solid: #111821;
-  --bg-surface: #17202c;
-  --bg-elevated: #1e2938;
-  --bg-hover: #253345;
-  --bg-input: #0b1016;
+  /* Vibrant Industrial Sci-Fi Palette — Clean Titanium Slate, Safety Amber, Luminous Cyan */
+  --bg-void: #0f151f;
+  --bg-hull: #141c29;
+  --bg-panel: rgba(20, 29, 42, 0.90);
+  --bg-panel-solid: #172130;
+  --bg-surface: #1e2b3e;
+  --bg-elevated: #26364d;
+  --bg-hover: #304460;
+  --bg-input: #111926;
 
-  --border-subtle: rgba(148, 168, 194, 0.14);
-  --border-default: rgba(148, 168, 194, 0.24);
-  --border-strong: rgba(190, 208, 232, 0.38);
+  --border-subtle: rgba(164, 188, 218, 0.18);
+  --border-default: rgba(164, 188, 218, 0.28);
+  --border-strong: rgba(210, 226, 246, 0.46);
 
   --text-primary: #edf2f7;
   --text-secondary: #a4b4c6;
@@ -360,10 +360,11 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  background: linear-gradient(180deg, rgba(11, 16, 22, 0.96) 0%, rgba(11, 16, 22, 0.82) 100%);
+  background: linear-gradient(180deg, rgba(18, 26, 38, 0.96) 0%, rgba(16, 23, 34, 0.90) 100%);
   border-bottom: 1px solid var(--border-subtle);
   z-index: 40;
-  gap: 10px;
+  gap: 8px;
+  overflow: hidden;
 }
 
 .mf-brand {
@@ -398,6 +399,11 @@ button:disabled {
   gap: 2px;
   flex-wrap: nowrap;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mf-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .mf-nav-item {
@@ -504,6 +510,22 @@ button:disabled {
   color: var(--text-primary);
   pointer-events: auto;
   animation: mfFadeIn 160ms ease;
+}
+
+@media (max-width: 1120px) {
+  .mf-nav-item {
+    padding: 5px 7px;
+    font-size: 10px;
+    gap: 4px;
+  }
+  .mf-brand {
+    font-size: 15px;
+    letter-spacing: 0.1em;
+  }
+  .mf-stat-chip {
+    font-size: 10px;
+    padding: 3px 6px;
+  }
 }
 
 .mf-toast.ok { border-left-color: var(--status-ok); }
