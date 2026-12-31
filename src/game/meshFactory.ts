@@ -1,8 +1,69 @@
 import * as THREE from 'three';
+import { getChassisWeightProfile, getWeaponAnimProfile } from './balance';
 import { getComponent } from './catalog';
 import { cloneModelDeep, loadGLB } from './gltfLoader';
 import { getArmorPBRSet, getBrushedSteelPBRSet, getCarbonPBRSet, getCeramicPBRSet, getTreadTexture } from './textures';
-import type { InstalledPart, RobotDesign } from './types';
+import type { InstalledPart, LimbRuntimeState, PartDamageState, PartRuntimeState, RobotDesign } from './types';
+
+export interface ArmSpringState {
+  kickPitch: number;
+  kickVel: number;
+  shoulderZ: number;
+  shoulderVel: number;
+  barrelZ: number;
+  barrelVel: number;
+  swing: number;
+  swingVel: number;
+  vib: number;
+  recoveryStiffness: number;
+}
+
+export interface RigAnimState {
+  phase: number;
+  blendSpeed: number;
+  runBlend: number;
+  strafeBlend: number;
+  fwdBlend: number;
+  turnVel: number;
+  lastFacing: number | null;
+  squashY: number;
+  squashVel: number;
+  hitPitch: number;
+  hitPitchVel: number;
+  hitRoll: number;
+  hitRollVel: number;
+  hitFlash: number;
+  torsoRecoilYaw: number;
+  torsoRecoilYawVel: number;
+  torsoRecoilPitch: number;
+  torsoRecoilPitchVel: number;
+  armR: ArmSpringState;
+  armL: ArmSpringState;
+  hopPhase: number;
+  ramBlend: number;
+  prevGrounded: boolean;
+  lastTime: number;
+}
+
+export interface LegPivotRef {
+  hip: THREE.Object3D;
+  knee?: THREE.Object3D;
+  ankle?: THREE.Object3D;
+  side: number;
+  index: number;
+}
+
+export interface WeaponRigMount {
+  part: InstalledPart;
+  group: THREE.Group;
+  elbow?: THREE.Object3D;
+  barrel?: THREE.Object3D;
+  basePos: THREE.Vector3;
+  baseRot: THREE.Euler;
+  recoil: number;
+  muzzle: THREE.Vector3;
+  side: number; // +1 primary/R, -1 secondary/L
+}
 
 export interface RobotRig {
   root: THREE.Group;
@@ -11,27 +72,99 @@ export interface RobotRig {
   headGroup: THREE.Object3D | null;
   armR: THREE.Object3D | null;
   armL: THREE.Object3D | null;
-  legPivots: { hip: THREE.Object3D; knee?: THREE.Object3D; side: number; index: number }[];
+  legPivots: LegPivotRef[];
   wheels: THREE.Object3D[];
   treadMeshes: THREE.Mesh[];
   wings: THREE.Group[];
   radars: THREE.Object3D[];
+  partRadars: Map<string, THREE.Object3D[]>;
   turrets: THREE.Object3D[];
   thrusterFlames: THREE.Mesh[];
   coreMaterials: THREE.MeshStandardMaterial[];
   shieldDome: THREE.Mesh | null;
   directionalShield: THREE.Mesh | null;
-  weaponMounts: { part: InstalledPart; group: THREE.Group; recoil: number; muzzle: THREE.Vector3 }[];
+  weaponMounts: WeaponRigMount[];
   mountGroups: Map<string, THREE.Object3D>;
+  partSlotsByUid: Map<string, THREE.Object3D>;
+  partBaseStates: Map<string, PartDamageState>;
+  partMeshes: Map<string, THREE.Mesh[]>;
   equipAnims: Map<string, number>;
   movementKind: string;
   baseGroundOffset: number;
   hoverAmplitude: number;
   chassisMaterials: THREE.MeshStandardMaterial[];
+  totalMass: number;
+  anim: RigAnimState;
+}
+
+export interface RigFrameInput {
+  time: number;
+  dt?: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  speed?: number;
+  facing?: number;
+  aimPitch?: number;
+  airborne?: boolean;
+  boosting?: boolean;
+  ramActive?: boolean;
+  shieldAlpha?: number;
+  partStates?: Record<string, PartRuntimeState>;
+  limbStates?: LimbRuntimeState;
+  hitFlash?: boolean;
+}
+
+function makeArmSpring(): ArmSpringState {
+  return {
+    kickPitch: 0, kickVel: 0,
+    shoulderZ: 0, shoulderVel: 0,
+    barrelZ: 0, barrelVel: 0,
+    swing: 0, swingVel: 0,
+    vib: 0,
+    recoveryStiffness: 16
+  };
+}
+
+function makeAnimState(): RigAnimState {
+  return {
+    phase: 0,
+    blendSpeed: 0,
+    runBlend: 0,
+    strafeBlend: 0,
+    fwdBlend: 0,
+    turnVel: 0,
+    lastFacing: null,
+    squashY: 0,
+    squashVel: 0,
+    hitPitch: 0,
+    hitPitchVel: 0,
+    hitRoll: 0,
+    hitRollVel: 0,
+    hitFlash: 0,
+    torsoRecoilYaw: 0,
+    torsoRecoilYawVel: 0,
+    torsoRecoilPitch: 0,
+    torsoRecoilPitchVel: 0,
+    armR: makeArmSpring(),
+    armL: makeArmSpring(),
+    hopPhase: 0,
+    ramBlend: 0,
+    prevGrounded: true,
+    lastTime: 0
+  };
+}
+
+// Spring-damper helper (frame-rate independent sub-step clamped)
+function stepSpring(val: number, vel: number, target: number, stiffness: number, damping: number, dt: number): [number, number] {
+  const cdt = Math.min(0.05, dt);
+  const acc = (target - val) * stiffness - vel * damping;
+  const nv = vel + acc * cdt;
+  return [val + nv * cdt, nv];
 }
 
 // ---------------------------------------------------------------------------
-// Cached Blender-authored GLB part library (mechforge_parts.glb — all 120 parts!)
+// Cached Blender-authored GLB part library (mechforge_parts.glb — all 121 parts!)
 // ---------------------------------------------------------------------------
 const gltfPartsMap = new Map<string, THREE.Object3D>();
 let partsLoadPromise: Promise<boolean> | null = null;
@@ -66,13 +199,12 @@ export function preloadRobotParts(): Promise<boolean> {
   return partsLoadPromise;
 }
 
-// Kick off background fetch lazily on client runtime
 if (typeof window !== 'undefined') {
   setTimeout(() => { preloadRobotParts().catch(() => {}); }, 80);
 }
 
 // ---------------------------------------------------------------------------
-// Balanced Bright PBR Material Library (varied metalness & roughness!)
+// Balanced Bright PBR Material Library
 // ---------------------------------------------------------------------------
 function armorMat(color: string, metalness = 0.34, roughness = 0.44, clearcoat = 0.28) {
   const pbr = getArmorPBRSet();
@@ -272,7 +404,7 @@ export interface BuildCtx {
   rubber: THREE.MeshStandardMaterial;
   glass: THREE.MeshStandardMaterial;
   glow: THREE.MeshStandardMaterial;
-  legPivots: RobotRig['legPivots'];
+  legPivots: LegPivotRef[];
   wheels: THREE.Object3D[];
   treadMeshes: THREE.Mesh[];
   wings: THREE.Group[];
@@ -314,18 +446,29 @@ function makeStandaloneCtx(accentColor: string): BuildCtx {
   };
 }
 
-function bindBlenderPart(src: THREE.Object3D, ctx: BuildCtx): THREE.Group {
+interface BoundPartResult {
+  group: THREE.Group;
+  radars: THREE.Object3D[];
+  meshes: THREE.Mesh[];
+  elbow?: THREE.Object3D;
+  barrel?: THREE.Object3D;
+}
+
+function bindBlenderPart(src: THREE.Object3D, ctx: BuildCtx): BoundPartResult {
   const wrap = new THREE.Group();
   const cloned = cloneModelDeep(src, false);
   cloned.position.set(0, 0, 0);
   cloned.rotation.set(0, 0, 0);
   cloned.scale.set(1, 1, 1);
 
+  const localRadars: THREE.Object3D[] = [];
+  const localMeshes: THREE.Mesh[] = [];
+  let elbow: THREE.Object3D | undefined;
+  let barrel: THREE.Object3D | undefined;
+
   cloned.traverse((obj) => {
-    // Flag shared GLTF geometries so disposeObject never destroys the cached library!
     if (obj instanceof THREE.Mesh) {
-      if (!ctx.shared) obj.userData.sharedFromGltf = true;
-      else obj.userData.sharedFromGltf = true;
+      obj.userData.sharedFromGltf = true;
       obj.userData.sharedMaterial = Boolean(ctx.shared);
       obj.castShadow = true;
       obj.receiveShadow = true;
@@ -342,19 +485,31 @@ function bindBlenderPart(src: THREE.Object3D, ctx: BuildCtx): THREE.Group {
       else if (mn === 'Mat_MF_Rubber') obj.material = ctx.rubber;
       else if (mn === 'Mat_MF_Glass') obj.material = ctx.glass;
       else if (mn === 'Mat_MF_Glow') obj.material = ctx.glow;
+      localMeshes.push(obj);
     }
 
-    if (obj.name.startsWith('spin_')) ctx.radars.push(obj);
-    else if (obj.name.startsWith('wheel_')) ctx.wheels.push(obj);
-    else if (obj.name.startsWith('wing_')) ctx.wings.push(obj as THREE.Group);
-    else if (obj.name.startsWith('hip_')) {
+    if (obj.name.startsWith('spin_')) {
+      ctx.radars.push(obj);
+      localRadars.push(obj);
+    } else if (obj.name.startsWith('wheel_')) {
+      ctx.wheels.push(obj);
+    } else if (obj.name.startsWith('wing_')) {
+      ctx.wings.push(obj as THREE.Group);
+    } else if (obj.name.startsWith('elbow_') && !elbow) {
+      elbow = obj;
+    } else if (obj.name.startsWith('barrel_') && !barrel) {
+      barrel = obj;
+    } else if (obj.name.startsWith('hip_')) {
       const side = obj.name.endsWith('_R') ? 1 : -1;
       const kneeName = side > 0 ? 'knee_R' : 'knee_L';
+      const ankleName = side > 0 ? 'ankle_R' : 'ankle_L';
       let knee: THREE.Object3D | undefined;
+      let ankle: THREE.Object3D | undefined;
       obj.traverse((c) => {
         if (!knee && c !== obj && c.name === kneeName) knee = c;
+        if (!ankle && c !== obj && c.name === ankleName) ankle = c;
       });
-      ctx.legPivots.push({ hip: obj, knee, side, index: side > 0 ? 0 : 1 });
+      ctx.legPivots.push({ hip: obj, knee, ankle, side, index: side > 0 ? 0 : 1 });
     } else if (obj.name.startsWith('flame_')) {
       obj.traverse((c) => {
         if (c instanceof THREE.Mesh) ctx.thrusterFlames.push(c);
@@ -363,23 +518,22 @@ function bindBlenderPart(src: THREE.Object3D, ctx: BuildCtx): THREE.Group {
   });
 
   wrap.add(cloned);
-  return wrap;
+  return { group: wrap, radars: localRadars, meshes: localMeshes, elbow, barrel };
 }
 
-// Builds a rich 3D mechanical mesh for ANY of the 120 component IDs (Blender GLB first, crisp procedural fallback)
-export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, accentOverride?: string): THREE.Group {
+function buildComponentMeshDetailed(componentId: string, ctxOverride?: BuildCtx, accentOverride?: string): BoundPartResult {
   const def = getComponent(componentId);
   const ctx = ctxOverride ?? makeStandaloneCtx(accentOverride ?? def.colorAccent);
 
-  // Prefer the real Blender-authored PBR GLB model when loaded!
   const gltfPart = gltfPartsMap.get(componentId);
   if (gltfPart) {
     return bindBlenderPart(gltfPart, ctx);
   }
 
-  // Crisp procedural fallback while mechforge_parts.glb finishes loading
   const g = new THREE.Group();
   const { primary, secondary, accent, ceramic, dark, steel, brass, rubber, glass, glow } = ctx;
+  const localRadars: THREE.Object3D[] = [];
+  const localMeshes: THREE.Mesh[] = [];
 
   if (def.category === 'chassis') {
     addBox(g, def.size === 'heavy' ? 1.6 : def.size === 'light' ? 0.96 : 1.24, 0.7, 1.28, primary, 0, 0.14, 0);
@@ -389,7 +543,6 @@ export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, 
     addBox(g, 0.42, 0.18, 0.28, accent, -0.45, 0.42, -0.35);
     addCyl(g, 0.14, 0.16, 0.4, steel, 0.32, 0.14, -0.68, Math.PI / 2);
     addCyl(g, 0.14, 0.16, 0.4, steel, -0.32, 0.14, -0.68, Math.PI / 2);
-    addBox(g, 0.95, 0.18, 0.5, dark, 0, -0.22, 0);
   } else if (def.category === 'movement') {
     if (def.capabilities.includes('wheeled')) {
       addBox(g, 1.38, 0.18, 1.28, dark, 0, -0.1, 0);
@@ -424,22 +577,25 @@ export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, 
       addBox(g, 0.92, 0.22, 0.56, dark, 0, 0, 0);
       for (const side of [-1, 1]) {
         const hip = new THREE.Group();
-        hip.position.set(side * 0.52, -0.04, 0);
-        addBox(hip, 0.26, 0.68, 0.3, primary, 0, -0.34, 0.04, -0.16);
+        hip.position.set(side * 0.56, -0.04, 0);
+        addBox(hip, 0.34, 1.1, 0.38, primary, 0, -0.55, 0.04, -0.16);
         const knee = new THREE.Group();
-        knee.position.set(0, -0.66, 0.1);
-        addBox(knee, 0.22, 0.68, 0.26, secondary, 0, -0.34, -0.06, 0.16);
-        addBox(knee, 0.36, 0.14, 0.6, rubber, 0, -0.7, 0.12);
+        knee.position.set(0, -1.1, 0.14);
+        addBox(knee, 0.3, 1.12, 0.34, secondary, 0, -0.56, -0.06, 0.14);
+        const ankle = new THREE.Group();
+        ankle.position.set(0, -1.16, -0.02);
+        addBox(ankle, 0.44, 0.18, 0.84, rubber, 0, -0.14, 0.18);
+        knee.add(ankle);
         hip.add(knee);
         g.add(hip);
-        ctx.legPivots.push({ hip, knee, side, index: side > 0 ? 0 : 1 });
+        ctx.legPivots.push({ hip, knee, ankle, side, index: side > 0 ? 0 : 1 });
       }
     }
   } else if (def.category === 'weapon') {
-    addBox(g, 0.38, 0.34, 0.88, primary, 0, 0, 0.18);
-    addBox(g, 0.16, 0.1, 0.54, accent, 0, 0.2, 0.24);
-    addCyl(g, 0.09, 0.11, 0.86, steel, 0, 0.02, 0.82, Math.PI / 2);
-    addCyl(g, 0.12, 0.12, 0.1, glow, 0, 0.02, 1.24, Math.PI / 2);
+    addBox(g, 0.34, 0.72, 0.34, secondary, 0, -0.34, 0);
+    addBox(g, 0.38, 0.34, 0.88, primary, 0, -0.78, 0.38);
+    addCyl(g, 0.09, 0.11, 0.86, steel, 0, -0.78, 1.1, Math.PI / 2);
+    addCyl(g, 0.12, 0.12, 0.1, glow, 0, -0.78, 1.5, Math.PI / 2);
   } else if (def.category === 'defence') {
     addBox(g, 1.18, 0.48, 0.2, primary, 0, 0, 0);
     addBox(g, 0.96, 0.34, 0.14, ceramic, 0, 0, 0.14);
@@ -452,6 +608,7 @@ export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, 
     addCyl(dish, 0.08, 0.08, 0.2, glow, 0.28, 0.14, 0);
     g.add(dish);
     ctx.radars.push(dish);
+    localRadars.push(dish);
   } else if (def.category === 'utility') {
     addBox(g, 0.66, 0.42, 0.42, secondary, 0, 0, 0);
     addCyl(g, 0.14, 0.14, 0.48, brass, 0, 0, -0.14, 0, 0, Math.PI / 2);
@@ -462,6 +619,7 @@ export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, 
     core.position.set(0, 0.26, 0);
     g.add(core);
     ctx.radars.push(core);
+    localRadars.push(core);
   } else {
     addBox(g, 0.5, 0.18, 0.42, dark, 0, 0, 0);
     addCyl(g, 0.16, 0.18, 0.22, ceramic, 0, 0.18, 0, 0, 0, 0, 6);
@@ -471,19 +629,19 @@ export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, 
     g.add(r);
   }
 
-  // Fallback procedural primitives also tag sharedMaterial when using thumbnail shared ctx
-  if (ctx.shared) {
-    g.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.userData.sharedMaterial = true;
-    });
-  }
-  return g;
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      if (ctx.shared) o.userData.sharedMaterial = true;
+      localMeshes.push(o);
+    }
+  });
+  return { group: g, radars: localRadars, meshes: localMeshes };
 }
 
-/**
- * Builds a semi-transparent ghost hologram version of ANY component with crisp colored edge outlines
- * for live in-place preview on the player's equipped robot!
- */
+export function buildComponentMesh(componentId: string, ctxOverride?: BuildCtx, accentOverride?: string): THREE.Group {
+  return buildComponentMeshDetailed(componentId, ctxOverride, accentOverride).group;
+}
+
 export function buildGhostComponentMesh(componentId: string, colorHex = '#38e8ff', opacity = 0.38): THREE.Group {
   const real = buildComponentMesh(componentId, undefined, colorHex);
   const ghostMat = new THREE.MeshBasicMaterial({
@@ -510,7 +668,7 @@ export function buildGhostComponentMesh(componentId: string, colorHex = '#38e8ff
         lines.userData.isGhostEdge = true;
         obj.add(lines);
       } catch {
-        // ignore if non-indexed weird geo
+        // ignore
       }
     }
   });
@@ -538,32 +696,17 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
   const glow = glowMat(accentColor, 1.35);
 
   const ctx: BuildCtx = {
-    primary,
-    secondary,
-    accent,
-    ceramic,
-    dark,
-    steel,
-    brass,
-    chrome,
-    rubber,
-    glass,
-    glow,
-    legPivots: [],
-    wheels: [],
-    treadMeshes: [],
-    wings: [],
-    radars: [],
-    turrets: [],
-    thrusterFlames: [],
-    coreMaterials: [glow]
+    primary, secondary, accent, ceramic, dark, steel, brass, chrome, rubber, glass, glow,
+    legPivots: [], wheels: [], treadMeshes: [], wings: [], radars: [], turrets: [],
+    thrusterFlames: [], coreMaterials: [glow]
   };
 
+  let totalMass = getComponent(design.chassisId).weight;
   const chassisDef = getComponent(design.chassisId);
   const torsoGroup = new THREE.Group();
   torsoGroup.position.set(0, 0.52, 0);
-  const chassisMesh = buildComponentMesh(chassisDef.id, ctx);
-  torsoGroup.add(chassisMesh);
+  const chassisRes = buildComponentMeshDetailed(chassisDef.id, ctx);
+  torsoGroup.add(chassisRes.group);
   bodyGroup.add(torsoGroup);
 
   let movementKind = 'bipedal_legs';
@@ -574,13 +717,18 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
   let headGroup: THREE.Object3D | null = null;
   let armR: THREE.Object3D | null = null;
   let armL: THREE.Object3D | null = null;
-  const weaponMounts: RobotRig['weaponMounts'] = [];
+  const weaponMounts: WeaponRigMount[] = [];
   const mountGroups = new Map<string, THREE.Object3D>();
-  mountGroups.set('core', chassisMesh);
+  const partSlotsByUid = new Map<string, THREE.Object3D>();
+  const partBaseStates = new Map<string, PartDamageState>();
+  const partMeshes = new Map<string, THREE.Mesh[]>();
+  const partRadars = new Map<string, THREE.Object3D[]>();
+  mountGroups.set('core', chassisRes.group);
 
   for (const part of design.parts) {
     if (part.slotRole === 'chassis') continue;
     const def = getComponent(part.componentId);
+    totalMass += def.weight;
     const mount = chassisDef.mountPoints?.find((m) => m.id === part.mountId);
     const basePos = mount?.position ?? [0, 1.0, 0];
 
@@ -592,13 +740,17 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     );
     slotGroup.rotation.set(part.rotation?.[0] ?? 0, part.rotation?.[1] ?? 0, part.rotation?.[2] ?? 0);
     mountGroups.set(part.mountId, slotGroup);
+    partSlotsByUid.set(part.uid, slotGroup);
+    partBaseStates.set(part.uid, 'healthy');
 
     if (def.category === 'movement') {
       movementKind = def.id;
       slotGroup.position.set(part.offset?.[0] ?? 0, part.offset?.[1] ?? 0, part.offset?.[2] ?? 0);
-      const mm = buildComponentMesh(def.id, ctx);
-      slotGroup.add(mm);
+      const res = buildComponentMeshDetailed(def.id, ctx);
+      slotGroup.add(res.group);
       bodyGroup.add(slotGroup);
+      partMeshes.set(part.uid, res.meshes);
+      partRadars.set(part.uid, res.radars);
 
       if (def.id === 'hover_skirt' || def.id === 'anti_gravity_lift' || def.id === 'nimbus_vectored_hover') {
         baseGroundOffset = 2.74;
@@ -619,34 +771,51 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     }
 
     if (def.category === 'enhancement') {
-      const pm = buildComponentMesh(def.id, ctx);
-      pm.scale.setScalar(0.88);
-      slotGroup.add(pm);
-      bodyGroup.add(slotGroup);
+      const res = buildComponentMeshDetailed(def.id, ctx);
+      res.group.scale.setScalar(0.88);
+      slotGroup.add(res.group);
+      torsoGroup.add(slotGroup);
+      slotGroup.position.y -= 0.52; // relative to torsoGroup
+      partMeshes.set(part.uid, res.meshes);
+      partRadars.set(part.uid, res.radars);
       continue;
     }
 
     if (def.id === 'energy_dome_shield' || def.id === 'reactive_barrier' || def.id === 'aegis_energy_matrix') hasDomeShield = true;
     if (def.id === 'directional_shield' || def.id === 'bastion_arc_bulwark') hasDirectionalShield = true;
 
-    const pm = buildComponentMesh(def.id, ctx);
+    const res = buildComponentMeshDetailed(def.id, ctx);
+    partMeshes.set(part.uid, res.meshes);
+    partRadars.set(part.uid, res.radars);
+
+    let side = 0;
     if (part.slotRole === 'secondary') {
-      pm.scale.x = part.mirror ? 1 : -1;
+      res.group.scale.x = part.mirror ? 1 : -1;
       armL = slotGroup;
+      side = -1;
     } else if (part.slotRole === 'primary') {
       armR = slotGroup;
+      side = 1;
     } else if (def.category === 'sensor' && part.slotRole === 'sensor') {
       headGroup = slotGroup;
     }
-    slotGroup.add(pm);
-    bodyGroup.add(slotGroup);
+
+    slotGroup.add(res.group);
+    // Parent upper-body attachments under torsoGroup so torso lean/twist/knockback moves shoulders, head, chest & backpack cohesively!
+    slotGroup.position.y -= 0.52;
+    torsoGroup.add(slotGroup);
 
     if (def.category === 'weapon') {
       weaponMounts.push({
         part,
         group: slotGroup,
+        elbow: res.elbow,
+        barrel: res.barrel,
+        basePos: slotGroup.position.clone(),
+        baseRot: slotGroup.rotation.clone(),
         recoil: 0,
-        muzzle: new THREE.Vector3(basePos[0], basePos[1] - 0.78, basePos[2] + 1.55)
+        muzzle: new THREE.Vector3(basePos[0], basePos[1] - 0.78, basePos[2] + 1.55),
+        side: side || 1
       });
     }
 
@@ -654,13 +823,11 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
       const mirrorGroup = new THREE.Group();
       mirrorGroup.position.set(-slotGroup.position.x, slotGroup.position.y, slotGroup.position.z);
       mirrorGroup.rotation.set(slotGroup.rotation.x, -slotGroup.rotation.y, -slotGroup.rotation.z);
-      const mm = buildComponentMesh(def.id, ctx);
-      mirrorGroup.add(mm);
-      bodyGroup.add(mirrorGroup);
+      mirrorGroup.add(buildComponentMesh(def.id, ctx));
+      torsoGroup.add(mirrorGroup);
     }
   }
 
-  // Sleek translucent energy dome barrier sized for ~4.9m tall humanoid mech (ONLY visible when shield active!)
   let shieldDome: THREE.Mesh | null = null;
   if (hasDomeShield) {
     shieldDome = new THREE.Mesh(
@@ -709,6 +876,7 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     treadMeshes: ctx.treadMeshes,
     wings: ctx.wings,
     radars: ctx.radars,
+    partRadars,
     turrets: ctx.turrets,
     thrusterFlames: ctx.thrusterFlames,
     coreMaterials: ctx.coreMaterials,
@@ -716,93 +884,409 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     directionalShield,
     weaponMounts,
     mountGroups,
+    partSlotsByUid,
+    partBaseStates,
+    partMeshes,
     equipAnims: new Map(),
     movementKind,
     baseGroundOffset,
     hoverAmplitude,
-    chassisMaterials: [primary, secondary, accent]
+    chassisMaterials: [primary, secondary, accent],
+    totalMass,
+    anim: makeAnimState()
   };
 }
 
-export function animateRobotRig(rig: RobotRig, time: number, speed = 0, airborne = false, shieldAlpha = 0) {
-  const moveFactor = Math.min(1, speed / 14);
-  const stridePhase = time * (2.6 + moveFactor * 6.8);
-  const bob = airborne
-    ? Math.sin(time * 3.1) * rig.hoverAmplitude + 0.22
-    : Math.sin(time * 1.9) * rig.hoverAmplitude * 0.5 + Math.abs(Math.sin(stridePhase)) * moveFactor * 0.14;
-  rig.bodyGroup.position.y = rig.baseGroundOffset + bob;
-  rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, moveFactor * (airborne ? 0.16 : 0.08), 0.12);
+/**
+ * Connects actual combat 'fire' events directly to physical arm/shoulder/barrel/torso recoil springs!
+ */
+export function triggerRigFire(rig: RobotRig, slotRole: string, weaponKind: string, isMelee = false, recoilStrength = 0.22) {
+  const prof = getWeaponAnimProfile(weaponKind, isMelee, recoilStrength * 140);
+  const isLeft = slotRole === 'secondary';
+  const arm = isLeft ? rig.anim.armL : rig.anim.armR;
+  const side = isLeft ? -1 : 1;
 
-  // Subtle torso breathing/counter-twist during stride
-  rig.torsoGroup.rotation.y = Math.sin(stridePhase) * moveFactor * 0.06;
+  arm.recoveryStiffness = prof.recoveryStiffness;
+  if (isMelee) {
+    arm.swingVel += prof.swingArc * 12;
+    arm.shoulderVel -= prof.shoulderKick * 6;
+    rig.anim.torsoRecoilYawVel -= side * prof.torsoKick * 12;
+  } else {
+    arm.kickVel -= prof.recoilKick * 22;
+    arm.shoulderVel -= prof.shoulderKick * 16;
+    arm.barrelVel -= prof.barrelKick * 28;
+    arm.vib = Math.min(1, arm.vib + prof.vibration * 1.4 + 0.2);
+    rig.anim.torsoRecoilYawVel += side * prof.torsoKick * 9;
+    rig.anim.torsoRecoilPitchVel -= prof.torsoKick * 7;
+  }
+}
 
-  // Mechanical articulated head scanning
-  if (rig.headGroup) {
-    rig.headGroup.rotation.y = Math.sin(time * 0.9) * (moveFactor < 0.1 ? 0.18 : 0.05) - rig.torsoGroup.rotation.y * 0.5;
+/**
+ * Directional knockback stagger & hit flash driven by real impact events!
+ */
+export function triggerRigHit(rig: RobotRig, worldDirX: number, worldDirZ: number, facing: number, strength = 6, heavy = false, shielded = false) {
+  const weight = getChassisWeightProfile(rig.totalMass);
+  const c = Math.cos(facing);
+  const s = Math.sin(facing);
+  const lx = worldDirX * c - worldDirZ * s;
+  const lz = worldDirX * s + worldDirZ * c;
+  const amp = Math.min(1.6, (strength / 10) * weight.knockbackMult * (shielded ? 0.38 : 1));
+  rig.anim.hitPitchVel += lz * amp * (heavy ? 11 : 6.5);
+  rig.anim.hitRollVel -= lx * amp * (heavy ? 10 : 5.5);
+  rig.anim.hitFlash = Math.max(rig.anim.hitFlash, shielded ? 0.12 : 0.16);
+}
+
+/**
+ * Heavy spring-damper landing squash proportional to real falling impact velocity & mech weight!
+ */
+export function triggerRigLand(rig: RobotRig, impactVy: number) {
+  const weight = getChassisWeightProfile(rig.totalMass);
+  rig.anim.squashVel -= Math.min(9.5, (impactVy / 10) * weight.landingSquash * 18);
+}
+
+/**
+ * Creates a cloned physical debris object positioned cleanly in world space when a component or leg breaks off!
+ */
+export function extractDetachedDebris(rig: RobotRig, partUid?: string, zone?: string): THREE.Object3D | null {
+  let src: THREE.Object3D | undefined;
+  if (zone === 'leg_r' || zone === 'leg_l') {
+    const legSide = zone === 'leg_r' ? 1 : -1;
+    src = rig.legPivots.find((l) => l.side === legSide)?.hip;
+  } else if (partUid) {
+    src = rig.partSlotsByUid.get(partUid);
+  }
+  if (!src) return null;
+
+  rig.root.updateMatrixWorld(true);
+  const worldPos = new THREE.Vector3();
+  const worldQuat = new THREE.Quaternion();
+  src.getWorldPosition(worldPos);
+  src.getWorldQuaternion(worldQuat);
+
+  const clone = cloneModelDeep(src, false);
+  clone.position.copy(worldPos);
+  clone.quaternion.copy(worldQuat);
+  clone.visible = true;
+  clone.traverse((c) => {
+    if (c instanceof THREE.Mesh) {
+      c.userData.sharedFromGltf = true;
+      c.castShadow = true;
+      c.receiveShadow = false;
+      const scorched = (c.material as THREE.MeshStandardMaterial).clone?.();
+      if (scorched && 'color' in scorched) {
+        scorched.color.multiplyScalar(0.45);
+        if ('emissiveIntensity' in scorched) scorched.emissiveIntensity = 0;
+        c.material = scorched;
+        c.userData.sharedMaterial = false;
+      }
+    }
+  });
+  return clone;
+}
+
+function applyPartVisualState(rig: RobotRig, ps: PartRuntimeState) {
+  const prev = rig.partBaseStates.get(ps.uid);
+  if (prev === ps.state) return;
+  rig.partBaseStates.set(ps.uid, ps.state);
+
+  const slot = rig.partSlotsByUid.get(ps.uid);
+  if (!slot) return;
+
+  if (ps.destroyed) {
+    // Only hide non-movement whole slots (legs hide per-hip independently!)
+    if (ps.slotRole !== 'movement') {
+      slot.visible = false;
+    }
+    return;
   }
 
-  // Articulated humanoid weapon arms counter-swinging during walk & lifting when airborne
-  if (rig.armR) {
-    const targetX = airborne ? -0.18 : -Math.sin(stridePhase) * moveFactor * 0.24 + Math.sin(time * 1.8) * 0.025;
-    rig.armR.rotation.x = THREE.MathUtils.lerp(rig.armR.rotation.x, targetX, 0.16);
+  slot.visible = true;
+  const meshes = rig.partMeshes.get(ps.uid) ?? [];
+  if (ps.state === 'damaged' || ps.state === 'heavy_damaged' || ps.state === 'disabled') {
+    for (const m of meshes) {
+      if (!m.userData.damageMatCloned) {
+        const cm = (m.material as THREE.MeshStandardMaterial).clone();
+        m.userData.origColor = cm.color.clone();
+        m.userData.origEmissiveInt = cm.emissiveIntensity ?? 0;
+        m.material = cm;
+        m.userData.damageMatCloned = true;
+        m.userData.sharedMaterial = false;
+      }
+      const mat = m.material as THREE.MeshStandardMaterial;
+      const origC = m.userData.origColor as THREE.Color;
+      if (ps.state === 'disabled') {
+        mat.color.copy(origC).multiplyScalar(0.42);
+        mat.emissiveIntensity = 0;
+      } else if (ps.state === 'heavy_damaged') {
+        mat.color.copy(origC).lerp(new THREE.Color('#4a3c35'), 0.55);
+        mat.emissiveIntensity = (m.userData.origEmissiveInt as number) * 0.35;
+      } else {
+        mat.color.copy(origC).lerp(new THREE.Color('#6b5b4e'), 0.28);
+      }
+    }
   }
-  if (rig.armL) {
-    const targetX = airborne ? -0.14 : Math.sin(stridePhase) * moveFactor * 0.24 + Math.cos(time * 1.8) * 0.025;
-    rig.armL.rotation.x = THREE.MathUtils.lerp(rig.armL.rotation.x, targetX, 0.16);
-  }
+}
 
-  // Tall articulated hip + knee mechanical walking gait (Blender hip_R/L & knee_R/L!)
-  for (const leg of rig.legPivots) {
-    const phase = stridePhase + (leg.side > 0 ? 0 : Math.PI);
-    const swing = Math.sin(phase) * (0.02 + moveFactor * 0.44);
-    leg.hip.rotation.x = airborne ? (leg.side > 0 ? 0.28 : 0.18) : swing;
-    if (leg.knee) {
-      leg.knee.rotation.x = airborne ? 0.36 : Math.max(0, -Math.cos(phase) * moveFactor * 0.52);
+/**
+ * Full layered, frame-rate-independent, physics-based humanoid mech animation controller!
+ * Backwards-compatible signature: supports old (rig, time, speed, airborne, shieldAlpha) OR rich RigFrameInput object.
+ */
+export function animateRobotRig(
+  rig: RobotRig,
+  timeOrInput: number | RigFrameInput,
+  speedArg = 0,
+  airborneArg = false,
+  shieldAlphaArg = 0
+) {
+  const inp: RigFrameInput = typeof timeOrInput === 'number'
+    ? { time: timeOrInput, speed: speedArg, airborne: airborneArg, shieldAlpha: shieldAlphaArg }
+    : timeOrInput;
+
+  const st = rig.anim;
+  const time = inp.time;
+  const dt = Math.max(0.004, Math.min(0.05, inp.dt ?? (st.lastTime > 0 ? time - st.lastTime : 0.016)));
+  st.lastTime = time;
+
+  const vx = inp.vx ?? 0;
+  const vz = inp.vz ?? 0;
+  const spd = inp.speed ?? Math.hypot(vx, vz);
+  const airborne = Boolean(inp.airborne);
+  const boosting = Boolean(inp.boosting);
+  const ramActive = Boolean(inp.ramActive);
+  const shieldAlpha = inp.shieldAlpha ?? 0;
+  const weight = getChassisWeightProfile(rig.totalMass);
+
+  // Sync per-part visual damage states & independent L/R leg visibility
+  const partStates = inp.partStates;
+  const legsOut = inp.limbStates
+    ? (inp.limbStates.legR.destroyed ? 1 : 0) + (inp.limbStates.legL.destroyed ? 1 : 0)
+    : 0;
+  if (partStates) {
+    for (const ps of Object.values(partStates)) applyPartVisualState(rig, ps);
+  }
+  if (inp.limbStates) {
+    for (const lp of rig.legPivots) {
+      lp.hip.visible = lp.side > 0 ? !inp.limbStates.legR.destroyed : !inp.limbStates.legL.destroyed;
     }
   }
 
-  for (const w of rig.wheels) {
-    w.rotation.x += (0.008 + moveFactor * 0.28);
+  // Compute movement components in robot local frame (forward/backpedal & strafe!)
+  const facing = inp.facing ?? rig.root.rotation.y;
+  let localFwd = spd;
+  let localRight = 0;
+  if (inp.vx !== undefined && inp.vz !== undefined && spd > 0.2) {
+    const fx = Math.sin(facing);
+    const fz = Math.cos(facing);
+    const rx = Math.cos(facing);
+    const rz = -Math.sin(facing);
+    localFwd = vx * fx + vz * fz;
+    localRight = vx * rx + vz * rz;
   }
 
-  for (const tm of rig.treadMeshes) {
-    const mat = tm.material as THREE.MeshStandardMaterial;
-    if (mat.map) mat.map.offset.y -= 0.002 + moveFactor * 0.04;
+  // Smooth turn angular velocity
+  if (st.lastFacing !== null) {
+    let df = facing - st.lastFacing;
+    while (df > Math.PI) df -= Math.PI * 2;
+    while (df < -Math.PI) df += Math.PI * 2;
+    st.turnVel = THREE.MathUtils.lerp(st.turnVel, df / dt, Math.min(1, dt * 10));
+  }
+  st.lastFacing = facing;
+
+  // Smooth animation state blending (idle <-> walk <-> run <-> boost!)
+  const normSpd = Math.min(1.5, spd / 15.5);
+  st.blendSpeed = THREE.MathUtils.lerp(st.blendSpeed, normSpd, Math.min(1, dt * weight.stopStiffness));
+  const targetRun = spd > 10.5 ? Math.min(1, (spd - 10.5) / 10.5) : 0;
+  st.runBlend = THREE.MathUtils.lerp(st.runBlend, targetRun, Math.min(1, dt * 7));
+  st.fwdBlend = THREE.MathUtils.lerp(st.fwdBlend, spd > 0.4 ? Math.max(-1, Math.min(1, localFwd / Math.max(1, spd))) : 0, Math.min(1, dt * 9));
+  st.strafeBlend = THREE.MathUtils.lerp(st.strafeBlend, spd > 0.4 ? Math.max(-1, Math.min(1, localRight / Math.max(1, spd))) : 0, Math.min(1, dt * 9));
+  st.ramBlend = THREE.MathUtils.lerp(st.ramBlend, ramActive ? 1 : 0, Math.min(1, dt * 14));
+
+  // Advance gait phase smoothly according to actual speed & chassis weight!
+  const moveDirSign = st.fwdBlend < -0.25 ? -1 : 1;
+  const gaitFreq = (0.35 + st.blendSpeed * 3.8 + st.runBlend * 2.1 + (boosting ? 1.2 : 0)) * weight.gaitRate;
+  st.phase += dt * gaitFreq * Math.PI * 1.45 * moveDirSign;
+
+  // Landing spring squash & hit stagger springs
+  [st.squashY, st.squashVel] = stepSpring(st.squashY, st.squashVel, 0, 48, 8.5, dt);
+  [st.hitPitch, st.hitPitchVel] = stepSpring(st.hitPitch, st.hitPitchVel, 0, 56, 9, dt);
+  [st.hitRoll, st.hitRollVel] = stepSpring(st.hitRoll, st.hitRollVel, 0, 56, 9, dt);
+  [st.torsoRecoilYaw, st.torsoRecoilYawVel] = stepSpring(st.torsoRecoilYaw, st.torsoRecoilYawVel, 0, 62, 10, dt);
+  [st.torsoRecoilPitch, st.torsoRecoilPitchVel] = stepSpring(st.torsoRecoilPitch, st.torsoRecoilPitchVel, 0, 58, 9.5, dt);
+
+  // Per-arm weapon recoil & melee swing springs (layered completely independently!)
+  for (const arm of [st.armR, st.armL]) {
+    const k = arm.recoveryStiffness;
+    [arm.kickPitch, arm.kickVel] = stepSpring(arm.kickPitch, arm.kickVel, 0, k * 4.5, Math.sqrt(k) * 2.1, dt);
+    [arm.shoulderZ, arm.shoulderVel] = stepSpring(arm.shoulderZ, arm.shoulderVel, 0, k * 5.0, Math.sqrt(k) * 2.2, dt);
+    [arm.barrelZ, arm.barrelVel] = stepSpring(arm.barrelZ, arm.barrelVel, 0, k * 7.5, Math.sqrt(k) * 2.5, dt);
+    [arm.swing, arm.swingVel] = stepSpring(arm.swing, arm.swingVel, 0, k * 3.6, Math.sqrt(k) * 1.9, dt);
+    arm.vib = Math.max(0, arm.vib - dt * 4.5);
   }
 
-  rig.wings.forEach((wing, i) => {
-    const side = i === 0 ? -1 : 1;
-    wing.rotation.z = side * (0.03 + Math.sin(time * 2.1) * 0.04 + (airborne ? 0.14 : 0));
+  // Hit flash on chassis material
+  st.hitFlash = Math.max(0, st.hitFlash - dt);
+  const flashActive = st.hitFlash > 0 || Boolean(inp.hitFlash);
+  rig.chassisMaterials.forEach((m) => {
+    m.emissive.setHex(flashActive ? 0xffddaa : 0x000000);
+    m.emissiveIntensity = flashActive ? 0.55 : 0.0;
   });
 
-  for (const r of rig.radars) {
-    r.rotation.y += 0.025;
+  // Body height: weight-shift bob + squash compression + both-legs collapse drop + emergency hop!
+  const oneLeg = legsOut === 1;
+  const noLegs = legsOut >= 2;
+  const moveFactor = Math.min(1, st.blendSpeed);
+  const strideSin = Math.sin(st.phase);
+  const strideAbs = Math.abs(strideSin);
+  const idleBreath = Math.sin(time * 1.85) * 0.032;
+  const doubleStepBob = -Math.pow(strideAbs, 1.4) * weight.bodyBob * moveFactor * (1 + st.runBlend * 0.45);
+  const dropForNoLegs = noLegs && !airborne ? -1.45 : 0;
+  const hopBob = oneLeg && !airborne && moveFactor > 0.15 ? Math.abs(Math.sin(time * 7.2)) * 0.24 : 0;
+  const baseY = rig.baseGroundOffset + dropForNoLegs + (airborne ? Math.sin(time * 3.0) * rig.hoverAmplitude + 0.18 : idleBreath + doubleStepBob + hopBob) + st.squashY * 0.65;
+  rig.bodyGroup.position.y = baseY;
+
+  // Whole-body lean (forward acceleration lean + strafe banking + emergency ram brace + hit stagger!)
+  const leanFwd = st.fwdBlend * weight.leanMax * moveFactor + (boosting ? 0.14 : 0) + st.ramBlend * 0.34;
+  const leanSide = -st.strafeBlend * 0.12 * moveFactor - THREE.MathUtils.clamp(st.turnVel * 0.04, -0.1, 0.1);
+  rig.bodyGroup.rotation.x = THREE.MathUtils.lerp(rig.bodyGroup.rotation.x, leanFwd + st.hitPitch * 0.55, Math.min(1, dt * 12));
+  rig.bodyGroup.rotation.z = THREE.MathUtils.lerp(rig.bodyGroup.rotation.z, leanSide + st.hitRoll * 0.55, Math.min(1, dt * 12));
+
+  // Torso lateral weight shift toward planted leg + twist counterbalance + firing recoil twist!
+  const supportShift = oneLeg
+    ? (inp.limbStates?.legR.destroyed ? -0.22 : 0.22)
+    : strideSin * weight.lateralShift * moveFactor;
+  rig.torsoGroup.position.x = THREE.MathUtils.lerp(rig.torsoGroup.position.x, supportShift, Math.min(1, dt * 11));
+  rig.torsoGroup.position.y = 0.52 + st.squashY * 0.22;
+  const torsoTwist = -strideSin * moveFactor * (0.055 + st.runBlend * 0.075) + st.torsoRecoilYaw;
+  rig.torsoGroup.rotation.y = torsoTwist;
+  rig.torsoGroup.rotation.x = st.torsoRecoilPitch + st.hitPitch * 0.45 + (st.ramBlend * 0.14);
+  rig.torsoGroup.rotation.z = st.hitRoll * 0.45 - supportShift * 0.22;
+
+  // Stabilized mechanical head (tracks aim/turn ahead, counter-stabilizes torso bounce & twist!)
+  if (rig.headGroup) {
+    const sensorDisabled = partStates
+      ? Object.values(partStates).some((p) => p.slotRole === 'sensor' && (p.disabled || p.destroyed))
+      : false;
+    const headScan = sensorDisabled ? -0.25 : (spd < 0.8 ? Math.sin(time * 0.85) * 0.18 : THREE.MathUtils.clamp(st.turnVel * 0.08, -0.22, 0.22));
+    rig.headGroup.rotation.y = THREE.MathUtils.lerp(rig.headGroup.rotation.y, headScan - torsoTwist * 0.72, Math.min(1, dt * 10));
+    rig.headGroup.rotation.x = THREE.MathUtils.lerp(rig.headGroup.rotation.x, (sensorDisabled ? 0.24 : (inp.aimPitch ?? 0) * -0.42) - st.torsoRecoilPitch * 0.5, Math.min(1, dt * 10));
+  }
+
+  // Articulated legs: true planted-stance vs swing-lift + knee bend + ankle heel-strike/toe-off!
+  const crouchAmp = Math.max(0, -st.squashY) * 1.15;
+  for (const leg of rig.legPivots) {
+    if (!leg.hip.visible) continue;
+    if (airborne) {
+      // Dynamic mid-air tuck (offset left/right slightly for powerful silhouette!)
+      const tuck = leg.side > 0 ? 0.34 : 0.16;
+      leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, tuck, Math.min(1, dt * 9));
+      leg.hip.rotation.z = THREE.MathUtils.lerp(leg.hip.rotation.z, leg.side * 0.06, Math.min(1, dt * 8));
+      if (leg.knee) leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, leg.side > 0 ? 0.58 : 0.26, Math.min(1, dt * 9));
+      if (leg.ankle) leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, 0.28, Math.min(1, dt * 9));
+      continue;
+    }
+
+    if (oneLeg) {
+      // One-leg hopping gait!
+      const h = Math.sin(time * 7.2);
+      leg.hip.rotation.x = -0.18 + h * 0.22 * moveFactor;
+      leg.hip.rotation.z = -leg.side * 0.1;
+      if (leg.knee) leg.knee.rotation.x = Math.max(0.08, 0.28 - h * 0.28 + crouchAmp);
+      if (leg.ankle) leg.ankle.rotation.x = -0.1 + h * 0.18;
+      continue;
+    }
+
+    const legPhase = st.phase + (leg.side > 0 ? 0 : Math.PI);
+    const sp = Math.sin(legPhase);
+    const cp = Math.cos(legPhase);
+    const swingRatio = Math.max(0, -cp); // 1 during mid-swing forward lift, 0 during stance planted support!
+    const strideAmp = (0.34 + st.runBlend * 0.30) * weight.strideLen * moveFactor;
+    const strafeSpread = Math.sin(legPhase) * st.strafeBlend * 0.26 * moveFactor;
+
+    // Hip drives smoothly forward (swing) & steadily backward (planted stance!)
+    const targetHipX = -sp * strideAmp - crouchAmp * 0.55;
+    leg.hip.rotation.x = THREE.MathUtils.lerp(leg.hip.rotation.x, targetHipX, Math.min(1, dt * 15));
+    leg.hip.rotation.z = THREE.MathUtils.lerp(leg.hip.rotation.z, strafeSpread, Math.min(1, dt * 14));
+
+    // Knee bends strongly during swing lift & landing compression, straightens solidly on planted stance!
+    if (leg.knee) {
+      const targetKneeX = swingRatio * (0.58 + st.runBlend * 0.42) * moveFactor + crouchAmp * 1.25;
+      leg.knee.rotation.x = THREE.MathUtils.lerp(leg.knee.rotation.x, targetKneeX, Math.min(1, dt * 16));
+    }
+
+    // Ankle levels foot cleanly on planted stance, pitches heel-strike / toe-off during swing!
+    if (leg.ankle) {
+      const toeOff = Math.max(0, sp) * 0.28 * moveFactor;
+      const targetAnkleX = -(leg.hip.rotation.x + (leg.knee?.rotation.x ?? 0) * 0.72) + toeOff - swingRatio * 0.22 * moveFactor;
+      leg.ankle.rotation.x = THREE.MathUtils.lerp(leg.ankle.rotation.x, THREE.MathUtils.clamp(targetAnkleX, -0.55, 0.55), Math.min(1, dt * 18));
+    }
+  }
+
+  // Weaponized arms: counter-swing + aim pitch + emergency ram guard tuck + independent recoil/elbow/barrel/melee layers!
+  for (const wm of rig.weaponMounts) {
+    const isLeft = wm.side < 0;
+    const arm = isLeft ? st.armL : st.armR;
+    const vibX = arm.vib > 0.02 ? (Math.sin(time * 95) * arm.vib * 0.04) : 0;
+    const vibZ = arm.vib > 0.02 ? (Math.cos(time * 110) * arm.vib * 0.03) : 0;
+    const walkSwing = airborne
+      ? -0.22
+      : Math.sin(st.phase + (isLeft ? 0 : Math.PI)) * moveFactor * (0.18 + st.runBlend * 0.22);
+    const ramPoseX = st.ramBlend * -0.52;
+    const ramPoseZ = st.ramBlend * wm.side * -0.22;
+    const aimOffset = -(inp.aimPitch ?? 0) * 0.58;
+
+    wm.group.rotation.x = wm.baseRot.x + walkSwing + aimOffset + arm.kickPitch + ramPoseX + vibX;
+    wm.group.rotation.y = wm.baseRot.y + (isLeft ? -arm.swing : arm.swing) * 0.65;
+    wm.group.rotation.z = wm.baseRot.z + ramPoseZ;
+    wm.group.position.z = wm.basePos.z + arm.shoulderZ + vibZ;
+
+    if (wm.elbow) {
+      wm.elbow.rotation.x = arm.kickPitch * 0.55 - (st.ramBlend * 0.42);
+    }
+    if (wm.barrel) {
+      // Blender barrel local +Z forward -> recoil kicks straight back along -Z!
+      wm.barrel.position.z = 0.76 + arm.barrelZ + vibZ;
+    }
+  }
+
+  // Wheels, Treads, Wings, Thrusters
+  for (const w of rig.wheels) {
+    w.rotation.x += dt * (0.5 + spd * 1.45);
+  }
+  for (const tm of rig.treadMeshes) {
+    const mat = tm.material as THREE.MeshStandardMaterial;
+    if (mat.map) mat.map.offset.y -= dt * (0.04 + spd * 0.16);
+  }
+  rig.wings.forEach((wing, i) => {
+    const side = i === 0 ? -1 : 1;
+    wing.rotation.z = side * (0.04 + Math.sin(time * 2.1) * 0.04 + (airborne ? 0.18 : 0) + (boosting ? 0.12 : 0));
+  });
+
+  // Spin radars/fans/cores ONLY if their owning component is NOT disabled/destroyed!
+  for (const [uid, list] of rig.partRadars) {
+    const ps = partStates?.[uid];
+    const dead = Boolean(ps && (ps.disabled || ps.destroyed));
+    if (dead) continue;
+    for (const r of list) r.rotation.y += dt * 1.9;
+  }
+  if (!partStates) {
+    for (const r of rig.radars) r.rotation.y += dt * 1.8;
   }
 
   for (const fl of rig.thrusterFlames) {
-    const sc = 0.8 + Math.sin(time * 24 + fl.id) * 0.2 + moveFactor * 0.65 + (airborne ? 0.55 : 0);
+    const sc = 0.75 + Math.sin(time * 28 + fl.id) * 0.22 + moveFactor * 0.65 + (airborne ? 0.72 : 0) + (boosting || ramActive ? 1.15 : 0);
     fl.scale.set(1, sc, 1);
   }
 
-  for (const wm of rig.weaponMounts) {
-    if (wm.recoil > 0.001) {
-      wm.recoil *= 0.82;
-      wm.group.children.forEach((c) => {
-        c.position.z = -wm.recoil * 0.34;
-      });
-    }
-  }
-
-  // Only show shield overlay when genuinely active (> 0.02)
+  // Shield overlays ONLY visible when genuinely active
   if (rig.shieldDome) {
     const m = rig.shieldDome.material as THREE.MeshBasicMaterial;
-    m.opacity = THREE.MathUtils.lerp(m.opacity, shieldAlpha * 0.24, 0.2);
+    m.opacity = THREE.MathUtils.lerp(m.opacity, shieldAlpha * 0.28, 0.22);
     rig.shieldDome.visible = m.opacity > 0.015;
-    if (rig.shieldDome.visible) rig.shieldDome.rotation.y += 0.012;
+    if (rig.shieldDome.visible) rig.shieldDome.rotation.y += dt * 0.7;
   }
   if (rig.directionalShield) {
     const m = rig.directionalShield.material as THREE.MeshBasicMaterial;
-    m.opacity = THREE.MathUtils.lerp(m.opacity, shieldAlpha * 0.34, 0.2);
+    m.opacity = THREE.MathUtils.lerp(m.opacity, shieldAlpha * 0.36, 0.22);
     rig.directionalShield.visible = m.opacity > 0.015;
   }
 }

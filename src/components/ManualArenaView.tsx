@@ -4,11 +4,22 @@ import { getArena } from '../game/arenas';
 import { soundEngine } from '../game/audio';
 import { animateArenaEnvironment, buildArenaEnvironment } from '../game/hangarScene';
 import { PracticeSimulation, type PlayerInputState } from '../game/manualSim';
-import { animateRobotRig, buildRobotRig, disposeObject, preloadRobotParts, subscribeRobotPartsReady, type RobotRig } from '../game/meshFactory';
+import {
+  animateRobotRig,
+  buildRobotRig,
+  disposeObject,
+  extractDetachedDebris,
+  preloadRobotParts,
+  subscribeRobotPartsReady,
+  triggerRigFire,
+  triggerRigHit,
+  triggerRigLand,
+  type RobotRig
+} from '../game/meshFactory';
 import { computeRobotStats, ensureAbilitySlots, formatKeyCode } from '../game/stats';
 import { buildRealisticEnvironment } from '../game/textures';
 import { CombatVfxSystem } from '../game/vfxSystem';
-import type { ArenaId, GameSettings, MatchMode, MatchStanding, RobotDesign } from '../game/types';
+import type { ArenaId, GameSettings, LimbRuntimeState, MatchMode, MatchStanding, PartDamageState, PartRuntimeState, RobotDesign } from '../game/types';
 import { Crosshair, Pause, Play, RotateCcw, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
 
 export interface OnlineMatchSession {
@@ -75,6 +86,14 @@ interface HudData {
   practiceDmg: number;
   inLava: boolean;
   freezeBuild: number;
+  partStates: Record<string, PartRuntimeState>;
+  limbStates?: LimbRuntimeState;
+  abilityEnabled: boolean[];
+  hasAnyWeapon: boolean;
+  ramCd: number;
+  legsDestroyedCount: number;
+  movementDisabled: boolean;
+  alertBanner: { text: string; color: string } | null;
 }
 
 export function ManualArenaView({
@@ -269,6 +288,9 @@ export function ManualArenaView({
 
     const projMeshes = new Map<number, THREE.Object3D>();
     const fieldMeshes = new Map<number, THREE.Mesh>();
+    const debrisList: { mesh: THREE.Object3D; vx: number; vy: number; vz: number; rx: number; ry: number; rz: number; life: number }[] = [];
+    let alertBannerRef: { text: string; color: string; ttl: number } | null = null;
+    let sparkAcc = 0;
     let shake = 0;
 
     // Hot-upgrade rigs if Blender parts finish loading while entering arena
@@ -297,10 +319,56 @@ export function ManualArenaView({
 
     const spawnVfx = (ev: any) => {
       if (ev.kind === 'eliminated' && ev.text) pushFeed(ev.text);
-      if (ev.kind === 'hit') {
+      if (ev.kind === 'fire') {
+        const rig = ev.actorId ? rigs.get(ev.actorId) : undefined;
+        if (rig) triggerRigFire(rig, ev.slotRole || 'primary', ev.weaponKind || 'pulse', Boolean(ev.isMelee), ev.recoilStrength ?? 0.22);
+      } else if (ev.kind === 'knockback') {
+        const rig = ev.actorId ? rigs.get(ev.actorId) : undefined;
+        if (rig) triggerRigHit(rig, ev.dirX ?? 0, ev.dirZ ?? 0, rig.root.rotation.y, ev.strength ?? 6, Boolean(ev.heavy), Boolean(ev.shielded));
+        if (ev.actorId === myId && ev.heavy) shake = Math.max(shake, 0.24);
+      } else if (ev.kind === 'land') {
+        const rig = ev.actorId ? rigs.get(ev.actorId) : undefined;
+        if (rig) triggerRigLand(rig, ev.impactVy ?? 10);
+        if (!settings.reducedEffects) vfx.spawnRing(ev.x, Math.max(0.12, ev.y + 0.08), ev.z, '#d0dce8', 0.6, 3.0, 0.34, false);
+      } else if (ev.kind === 'ram') {
+        soundEngine.hammer();
+        shake = Math.max(shake, 0.26);
+        if (ev.text) pushFeed(ev.text);
+        if (ev.actorId === myId) alertBannerRef = { text: 'EMERGENCY RAM!', color: '#ff8e38', ttl: 1.6 };
+        vfx.spawnAbilityFx(ev.x, ev.y, ev.z, '#ff8e38', 'overdrive');
+      } else if (ev.kind === 'alert' && ev.text) {
+        if (ev.actorId === myId) alertBannerRef = { text: ev.text, color: ev.color || '#ffb038', ttl: 2.8 };
+        pushFeed(ev.text);
+      } else if (ev.kind === 'part_destroyed') {
+        soundEngine.hammer();
+        shake = Math.max(shake, ev.actorId === myId ? 0.32 : 0.16);
+        vfx.spawnExplosion(ev.x, ev.y, ev.z, ev.color || '#ff7033', 3.4, settings.reducedEffects ? 5 : 10);
+        const rig = ev.actorId ? rigs.get(ev.actorId) : undefined;
+        if (rig && debrisList.length < 12) {
+          const deb = extractDetachedDebris(rig, ev.partUid, ev.zone);
+          if (deb) {
+            scene.add(deb);
+            const ang = Math.random() * Math.PI * 2;
+            debrisList.push({
+              mesh: deb,
+              vx: Math.cos(ang) * (4 + Math.random() * 5),
+              vy: 5.5 + Math.random() * 4.5,
+              vz: Math.sin(ang) * (4 + Math.random() * 5),
+              rx: (Math.random() - 0.5) * 7,
+              ry: (Math.random() - 0.5) * 7,
+              rz: (Math.random() - 0.5) * 7,
+              life: 3.4
+            });
+          }
+        }
+        if (ev.text) {
+          pushFeed(ev.text);
+          if (ev.actorId === myId) alertBannerRef = { text: ev.text, color: '#ff6b2b', ttl: 2.8 };
+        }
+      } else if (ev.kind === 'hit') {
         hitMarkerRef.current = 0.16;
         soundEngine.hit();
-        vfx.spawnImpact(ev.x, ev.y, ev.z, ev.color || '#ffb83d', arena.surfaceType, settings.reducedEffects ? 3 : 8);
+        vfx.spawnImpact(ev.x, ev.y, ev.z, ev.shielded ? '#68e8ff' : (ev.color || '#ffb83d'), arena.surfaceType, settings.reducedEffects ? 3 : 8);
       } else if (ev.kind === 'muzzle') {
         soundEngine.pulse();
         vfx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.color || '#ffb83d', 1.0);
@@ -442,7 +510,15 @@ export function ManualArenaView({
         }
       }
 
-      // Sync robot rigs
+      // Sync robot rigs with physics-based layered animation controller!
+      if (alertBannerRef) {
+        alertBannerRef.ttl -= dt;
+        if (alertBannerRef.ttl <= 0) alertBannerRef = null;
+      }
+      sparkAcc += dt;
+      const emitDamageSparks = !settings.reducedEffects && sparkAcc > 0.22;
+      if (emitDamageSparks) sparkAcc = 0;
+
       for (const a of allActors) {
         const rig = rigs.get(a.id);
         if (!rig) continue;
@@ -451,14 +527,79 @@ export function ManualArenaView({
         rig.root.visible = a.alive !== false;
         const spd = Math.hypot(a.vx || 0, a.vz || 0);
         const activeShield = a.shield > 0 && (a.id === myId ? (a.shield < a.maxShield * 0.99 && a.shield > 1) || a.phaseTimer > 0 : false);
-        animateRobotRig(rig, elapsed, spd, (a.y || 0) > 0.4, activeShield ? Math.min(1, a.shield / Math.max(1, a.maxShield)) : 0);
+        animateRobotRig(rig, {
+          time: elapsed,
+          dt,
+          vx: a.vx || 0,
+          vy: a.vy || 0,
+          vz: a.vz || 0,
+          speed: spd,
+          facing: a.facing,
+          aimPitch: a.aimPitch || 0,
+          airborne: Boolean(a.wasAirborne || (a.y || 0) > 0.45),
+          boosting: Boolean(a.boostActive),
+          ramActive: Boolean(a.ramTimer > 0 || a.ramActive),
+          shieldAlpha: activeShield ? Math.min(1, a.shield / Math.max(1, a.maxShield)) : 0,
+          partStates: a.partStates,
+          limbStates: a.limbStates,
+          hitFlash: Boolean(a.hitFlash || (a.hitFlashTimer ?? 0) > 0)
+        });
         if (a.id === myId && !settings.reducedEffects) {
-          vfx.emitMovementTrail(a.x, a.y || 0, a.z, a.vx || 0, a.vz || 0, arena.surfaceType, Boolean(a.boostActive), (a.y || 0) > 0.45, dt);
+          vfx.emitMovementTrail(a.x, a.y || 0, a.z, a.vx || 0, a.vz || 0, arena.surfaceType, Boolean(a.boostActive || a.ramTimer > 0 || a.ramActive), (a.y || 0) > 0.45, dt);
+        }
+        // Subtle live sparks/smoke from heavily damaged or missing parts/limbs
+        if (emitDamageSparks && a.alive !== false) {
+          const heavyPart = a.partStates ? Object.values(a.partStates as Record<string, PartRuntimeState>).some((p) => p.state === 'heavy_damaged' || p.destroyed) : false;
+          if (heavyPart || (a.legsDestroyedCount ?? 0) > 0) {
+            vfx.spawnParticle({
+              x: a.x + (Math.random() - 0.5) * 1.4,
+              y: (a.y || 0) + ((a.legsDestroyedCount ?? 0) > 0 ? 1.5 : 3.2),
+              z: a.z + (Math.random() - 0.5) * 1.4,
+              vx: (Math.random() - 0.5) * 3.5,
+              vy: 2 + Math.random() * 3,
+              vz: (Math.random() - 0.5) * 3.5,
+              color: Math.random() > 0.4 ? '#ffae38' : '#586475',
+              life: 0.35,
+              startScale: 0.55,
+              endScale: 0.08,
+              gravity: 10,
+              additive: true
+            });
+          }
         }
         rig.chassisMaterials.forEach((m) => {
           m.transparent = Boolean(a.stealth || a.stealthTimer > 0);
           m.opacity = m.transparent ? 0.3 : 1;
         });
+      }
+
+      // Update tumbling detached physical part debris (gravity + floor bounce + cleanup!)
+      for (let i = debrisList.length - 1; i >= 0; i--) {
+        const d = debrisList[i];
+        d.life -= dt;
+        if (d.life <= 0) {
+          scene.remove(d.mesh);
+          disposeObject(d.mesh);
+          debrisList.splice(i, 1);
+          continue;
+        }
+        d.vy -= 22 * dt;
+        d.mesh.position.x += d.vx * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        d.mesh.rotation.x += d.rx * dt;
+        d.mesh.rotation.y += d.ry * dt;
+        d.mesh.rotation.z += d.rz * dt;
+        const floorY = (arena.pitFloorY ?? 0) + 0.35;
+        if (d.mesh.position.y < floorY) {
+          d.mesh.position.y = floorY;
+          d.vy = Math.abs(d.vy) * 0.38;
+          d.vx *= 0.72;
+          d.vz *= 0.72;
+          d.rx *= 0.65;
+          d.ry *= 0.65;
+          d.rz *= 0.65;
+        }
       }
 
       // Sync physical rectangular / lane arena hazards & rotating barriers
@@ -613,7 +754,7 @@ export function ManualArenaView({
           x: myActor.x,
           z: myActor.z,
           facing: myActor.facing,
-          radarActive: stats.hasRadar || myActor.radarScanTimer > 0 || myActor.radarScan,
+          radarActive: (myActor.hasRadarLive ?? myActor.hasRadar ?? stats.hasRadar) || myActor.radarScanTimer > 0 || myActor.radarScan,
           hitMarker: hitMarkerRef.current > 0,
           actors: allActors.map((a) => ({
             id: a.id, name: a.name, color: a.color, hp: a.hp, maxHp: a.maxHp,
@@ -625,7 +766,15 @@ export function ManualArenaView({
           pointerLocked: aimRef.current.locked,
           practiceDmg: Math.round(myActor.damageDealt || 0),
           inLava: Boolean(myActor.inLava),
-          freezeBuild: Math.round(myActor.freezeBuild || 0)
+          freezeBuild: Math.round(myActor.freezeBuild || 0),
+          partStates: myActor.partStates ?? {},
+          limbStates: myActor.limbStates,
+          abilityEnabled: myActor.abilityEnabled ?? [true, true, true, true],
+          hasAnyWeapon: myActor.hasAnyWeapon ?? true,
+          ramCd: myActor.ramCd ?? 0,
+          legsDestroyedCount: myActor.legsDestroyedCount ?? 0,
+          movementDisabled: Boolean(myActor.movementDisabled),
+          alertBanner: alertBannerRef ? { text: alertBannerRef.text, color: alertBannerRef.color } : null
         });
       }
     };
@@ -635,6 +784,7 @@ export function ManualArenaView({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       unsubParts();
+      for (const d of debrisList) { scene.remove(d.mesh); disposeObject(d.mesh); }
       vfx.dispose();
       if (document.pointerLockElement) document.exitPointerLock();
       envMap.dispose();
@@ -774,6 +924,32 @@ export function ManualArenaView({
         </div>
       )}
 
+      {/* Brief Component Destruction / Emergency Status Banner */}
+      {hud?.alertBanner && !results && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 94,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            pointerEvents: 'none',
+            background: 'rgba(18, 22, 30, 0.92)',
+            border: `1.5px solid ${hud.alertBanner.color}`,
+            color: hud.alertBanner.color,
+            padding: '6px 16px',
+            borderRadius: 4,
+            fontWeight: 700,
+            fontSize: 12,
+            letterSpacing: '0.1em',
+            whiteSpace: 'nowrap',
+            zIndex: 8
+          }}
+          className="font-display"
+        >
+          {hud.alertBanner.text}
+        </div>
+      )}
+
       {/* Elimination / Ability Feed */}
       {hud && hud.feed.length > 0 && !results && (
         <div style={{ position: 'absolute', top: 150, left: 14, display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none' }}>
@@ -820,27 +996,77 @@ export function ManualArenaView({
               <span style={{ color: '#f2c14e' }}><Zap size={9} /> {Math.round(hud.energy)}</span>
               <span style={{ color: hud.overheated ? '#f28585' : undefined }}>{hud.overheated ? 'OVERHEAT' : `HEAT ${Math.round(hud.heat)}%`}</span>
             </div>
+            {/* Compact Humanoid Component Integrity Indicator */}
+            <div style={{ display: 'flex', gap: 3, marginTop: 6, flexWrap: 'wrap' }}>
+              {(() => {
+                const stateCol = (s?: PartDamageState, dead?: boolean) =>
+                  dead || s === 'destroyed' || s === 'disabled' ? '#485260'
+                  : s === 'heavy_damaged' ? '#e85252'
+                  : s === 'damaged' ? '#f0a832'
+                  : '#3cc896';
+                const partsArr = Object.values(hud.partStates);
+                const roleSt = (r: string) => partsArr.find((p) => p.slotRole === r);
+                const pills: { lbl: string; col: string; dead?: boolean }[] = [
+                  { lbl: 'HD', col: stateCol(roleSt('sensor')?.state), dead: roleSt('sensor')?.destroyed },
+                  { lbl: 'RA', col: stateCol(roleSt('primary')?.state), dead: roleSt('primary')?.destroyed },
+                  { lbl: 'LA', col: stateCol(roleSt('secondary')?.state), dead: roleSt('secondary')?.destroyed },
+                  { lbl: 'SH', col: stateCol(roleSt('defence')?.state), dead: roleSt('defence')?.destroyed },
+                  { lbl: 'BK', col: stateCol(roleSt('special')?.state ?? roleSt('utility')?.state), dead: roleSt('special')?.destroyed && roleSt('utility')?.destroyed },
+                  { lbl: 'RL', col: hud.limbStates?.legR.destroyed ? '#485260' : (hud.limbStates && hud.limbStates.legR.hp / hud.limbStates.legR.maxHp < 0.4 ? '#e85252' : hud.limbStates && hud.limbStates.legR.hp / hud.limbStates.legR.maxHp < 0.75 ? '#f0a832' : '#3cc896'), dead: hud.limbStates?.legR.destroyed },
+                  { lbl: 'LL', col: hud.limbStates?.legL.destroyed ? '#485260' : (hud.limbStates && hud.limbStates.legL.hp / hud.limbStates.legL.maxHp < 0.4 ? '#e85252' : hud.limbStates && hud.limbStates.legL.hp / hud.limbStates.legL.maxHp < 0.75 ? '#f0a832' : '#3cc896'), dead: hud.limbStates?.legL.destroyed }
+                ];
+                return pills.map((p) => (
+                  <span
+                    key={p.lbl}
+                    className="font-mono"
+                    style={{
+                      fontSize: 8.5,
+                      padding: '1px 5px',
+                      borderRadius: 2,
+                      border: `1px solid ${p.col}`,
+                      color: p.dead ? '#96a0ad' : p.col,
+                      textDecoration: p.dead ? 'line-through' : undefined,
+                      background: 'rgba(10, 14, 22, 0.75)'
+                    }}
+                  >
+                    {p.lbl}
+                  </span>
+                ));
+              })()}
+            </div>
           </div>
 
-          {/* ONLY Installed Weapons & Assigned Abilities — kept cleanly on a single horizontal row */}
+          {/* ONLY Installed Weapons & Assigned Abilities — live disabled/emergency state! */}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'stretch', maxWidth: 'calc(100% - 420px)' }}>
-            {primaryPart && (
-              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 112, borderBottom: `2px solid ${hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
-                <div className="font-mono" style={{ fontSize: 9, color: '#ffb83d', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.primary)} / J</div>
-                <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Primary</div>
-                <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{hud.primaryCd > 0.05 ? `${hud.primaryCd.toFixed(1)}s` : 'READY'}</div>
-              </div>
-            )}
-            {secondaryPart && (
-              <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 112, borderBottom: `2px solid ${hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
-                <div className="font-mono" style={{ fontSize: 9, color: '#8cd8f5', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.secondary)} / K</div>
-                <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Secondary</div>
-                <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{hud.secondaryCd > 0.05 ? `${hud.secondaryCd.toFixed(1)}s` : 'READY'}</div>
-              </div>
-            )}
+            {primaryPart && (() => {
+              const pState = hud.partStates[primaryPart.uid];
+              const pDead = Boolean(pState?.destroyed || pState?.disabled);
+              const ramMode = !hud.hasAnyWeapon;
+              return (
+                <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 122, opacity: pDead && !ramMode ? 0.52 : 1, borderBottom: `2px solid ${ramMode ? '#ff8e38' : pDead ? '#556070' : hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
+                  <div className="font-mono" style={{ fontSize: 9, color: ramMode ? '#ff8e38' : pDead ? '#9aa5b5' : '#ffb83d', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.primary)} / J</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{ramMode ? 'EMERG. RAM' : 'Primary'}</div>
+                  <div className="font-mono" style={{ fontSize: 9.5, color: ramMode ? '#ffb870' : pDead ? '#e85252' : 'var(--text-muted)' }}>
+                    {ramMode ? (hud.ramCd > 0.05 ? `${hud.ramCd.toFixed(1)}s` : 'READY') : pDead ? 'OFFLINE' : hud.primaryCd > 0.05 ? `${hud.primaryCd.toFixed(1)}s` : 'READY'}
+                  </div>
+                </div>
+              );
+            })()}
+            {secondaryPart && (() => {
+              const sState = hud.partStates[secondaryPart.uid];
+              const sDead = Boolean(sState?.destroyed || sState?.disabled);
+              return (
+                <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 112, opacity: sDead ? 0.52 : 1, borderBottom: `2px solid ${sDead ? '#556070' : hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
+                  <div className="font-mono" style={{ fontSize: 9, color: sDead ? '#9aa5b5' : '#8cd8f5', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.secondary)} / K</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Secondary</div>
+                  <div className="font-mono" style={{ fontSize: 9.5, color: sDead ? '#e85252' : 'var(--text-muted)' }}>{sDead ? 'OFFLINE' : hud.secondaryCd > 0.05 ? `${hud.secondaryCd.toFixed(1)}s` : 'READY'}</div>
+                </div>
+              );
+            })()}
             {equippedAbilities.map((ab, idx) => {
               if (!ab) return null;
               const cd = hud.abilityCds[idx] ?? 0;
+              const enabled = hud.abilityEnabled[idx] !== false;
               const keyCode = [kb.ability1, kb.ability2, kb.ability3, kb.ability4][idx];
               const enoughEn = hud.energy >= ab.energyCost * stats.modifiers.abilityEnergyMult;
               return (
@@ -852,14 +1078,14 @@ export function ManualArenaView({
                     minWidth: 88,
                     flex: '1 1 auto',
                     maxWidth: 136,
-                    opacity: cd > 0.05 || !enoughEn || hud.overheated ? 0.65 : 1,
-                    borderBottom: `2px solid ${cd > 0.05 ? '#6f8096' : ab.color}`
+                    opacity: !enabled ? 0.45 : cd > 0.05 || !enoughEn || hud.overheated ? 0.65 : 1,
+                    borderBottom: `2px solid ${!enabled ? '#556070' : cd > 0.05 ? '#6f8096' : ab.color}`
                   }}
                 >
-                  <div className="font-mono" style={{ fontSize: 9, color: ab.color, whiteSpace: 'nowrap' }}>{formatKeyCode(keyCode)} ({idx + 1})</div>
+                  <div className="font-mono" style={{ fontSize: 9, color: !enabled ? '#9aa5b5' : ab.color, whiteSpace: 'nowrap' }}>{formatKeyCode(keyCode)} ({idx + 1})</div>
                   <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{ab.name}</div>
-                  <div className="font-mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
-                    {cd > 0.05 ? `${cd.toFixed(1)}s` : !enoughEn ? 'LOW EN' : `${Math.round(ab.energyCost)} MW`}
+                  <div className="font-mono" style={{ fontSize: 9.5, color: !enabled ? '#e85252' : 'var(--text-muted)' }}>
+                    {!enabled ? 'OFFLINE' : cd > 0.05 ? `${cd.toFixed(1)}s` : !enoughEn ? 'LOW EN' : `${Math.round(ab.energyCost)} MW`}
                   </div>
                 </div>
               );

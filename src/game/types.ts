@@ -420,6 +420,28 @@ export interface ArenaDef {
   hazards: ArenaHazard[];
 }
 
+export type PartDamageState = 'healthy' | 'damaged' | 'heavy_damaged' | 'disabled' | 'destroyed';
+export type HitZoneId = 'head' | 'torso' | 'arm_r' | 'arm_l' | 'leg_r' | 'leg_l' | 'back';
+
+export interface PartRuntimeState {
+  uid: string;
+  componentId: string;
+  slotRole: SlotRole;
+  mountId: string;
+  category: ComponentCategory;
+  label: string;
+  hp: number;
+  maxHp: number;
+  state: PartDamageState;
+  disabled: boolean;
+  destroyed: boolean;
+}
+
+export interface LimbRuntimeState {
+  legR: { hp: number; maxHp: number; disabled: boolean; destroyed: boolean };
+  legL: { hp: number; maxHp: number; disabled: boolean; destroyed: boolean };
+}
+
 export interface MatchStanding {
   playerId: string;
   name: string;

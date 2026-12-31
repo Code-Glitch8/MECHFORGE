@@ -190,36 +190,66 @@ function clamp(v, lo, hi) {
 // Sanitize client-supplied combat snapshot into safe server-bounded stats
 export function sanitizeSummaryStats(raw) {
   const s = raw || {};
+  const partSeeds = Array.isArray(s.partSeeds)
+    ? s.partSeeds.slice(0, 14).map((p) => ({
+        uid: String(p?.uid || '').slice(0, 64),
+        componentId: String(p?.componentId || '').slice(0, 64),
+        slotRole: String(p?.slotRole || 'aux').slice(0, 24),
+        mountId: String(p?.mountId || 'aux').slice(0, 24),
+        category: String(p?.category || 'utility').slice(0, 24),
+        label: String(p?.label || 'Module').slice(0, 48),
+        durability: clamp(Number(p?.durability) || 110, 50, 480),
+        coolingCapacity: clamp(Number(p?.coolingCapacity) || 0, 0, 60),
+        energyOutput: clamp(Number(p?.energyOutput) || 0, 0, 80),
+        shieldStrength: clamp(Number(p?.shieldStrength) || 0, 0, 320),
+        damageReduction: clamp(Number(p?.damageReduction) || 0, 0, 0.25),
+        statModifiers: p?.statModifiers && typeof p.statModifiers === 'object' ? p.statModifiers : null,
+        hasRadar: Boolean(p?.hasRadar)
+      })).filter((p) => p.uid)
+    : [];
+
   return {
-    maxHp: clamp(Number(s.coreDurability) || 500, 260, 1400),
-    maxShield: clamp(Number(s.maxShield) || 0, 0, 520),
-    maxEnergy: clamp(Number(s.energyCapacity) || 120, 60, 320),
-    energyRegen: clamp(Number(s.energyRegen) || 26, 12, 85),
-    cooling: clamp(Number(s.coolingEfficiency) || 32, 12, 140),
-    speed: clamp(Number(s.movementSpeed) || 14, 8, 28),
-    accel: clamp(Number(s.acceleration) || 20, 10, 48),
-    jumpPower: clamp(Number(s.jumpPower) || 9, 4, 22),
+    totalMass: clamp(Number(s.totalMass) || 140, 45, 360),
+    stability: clamp(Number(s.stability) || 60, 10, 100),
+    maxHp: clamp(Number(s.coreDurability) || 500, 260, 1500),
+    maxShield: clamp(Number(s.maxShield) || 0, 0, 560),
+    maxEnergy: clamp(Number(s.energyCapacity) || 120, 60, 340),
+    energyRegen: clamp(Number(s.energyRegen) || 26, 12, 90),
+    cooling: clamp(Number(s.coolingEfficiency) || 32, 12, 150),
+    speed: clamp(Number(s.movementSpeed) || 17.5, 8, 38),
+    accel: clamp(Number(s.acceleration) || 23, 10, 62),
+    jumpPower: clamp(Number(s.jumpPower) || 9, 4, 24),
     canFly: Boolean(s.canFly),
     canHover: Boolean(s.canHover),
     isAmphibious: Boolean(s.isAmphibious),
     hasMagnetic: Boolean(s.hasMagnetic),
+    hasRadar: Boolean(s.hasRadar),
     damageResist: clamp(Number(s.modifiers?.damageResist) || 0, 0, 0.48),
     repairMult: clamp(Number(s.modifiers?.repairMult) || 1, 0.75, 1.65),
     abCdMult: clamp(Number(s.modifiers?.abilityCooldownMult) || 1, 0.65, 1.25),
     abEnMult: clamp(Number(s.modifiers?.abilityEnergyMult) || 1, 0.65, 1.25),
-    primaryDmg: clamp(Number(s.primaryDmg) || 24, 10, 90),
-    primaryCd: clamp(Number(s.primaryCd) || 0.75, 0.25, 3.5),
-    primarySpeed: clamp(Number(s.primarySpeed) || 44, 18, 120),
-    primaryEnergy: clamp(Number(s.primaryEnergy) || 8, 0, 35),
-    primaryHeat: clamp(Number(s.primaryHeat) || 5, 0, 30),
+    primaryUid: s.primaryUid ? String(s.primaryUid).slice(0, 64) : null,
+    primaryId: s.primaryId ? String(s.primaryId).slice(0, 64) : null,
+    primaryDmg: clamp(Number(s.primaryDmg) || 30, 10, 130),
+    primaryCd: clamp(Number(s.primaryCd) || 0.75, 0.24, 3.6),
+    primarySpeed: clamp(Number(s.primarySpeed) || 44, 18, 135),
+    primaryEnergy: clamp(Number(s.primaryEnergy) || 8, 0, 38),
+    primaryHeat: clamp(Number(s.primaryHeat) || 5, 0, 32),
     primaryKind: String(s.primaryKind || 'pulse'),
-    secondaryDmg: clamp(Number(s.secondaryDmg) || 0, 0, 90),
-    secondaryCd: clamp(Number(s.secondaryCd) || 1.5, 0.25, 4.5),
-    secondarySpeed: clamp(Number(s.secondarySpeed) || 36, 18, 120),
-    secondaryEnergy: clamp(Number(s.secondaryEnergy) || 12, 0, 35),
-    secondaryHeat: clamp(Number(s.secondaryHeat) || 8, 0, 30),
+    primaryMelee: Boolean(s.primaryMelee),
+    primaryAoe: clamp(Number(s.primaryAoe) || 0, 0, 8),
+    secondaryUid: s.secondaryUid ? String(s.secondaryUid).slice(0, 64) : null,
+    secondaryId: s.secondaryId ? String(s.secondaryId).slice(0, 64) : null,
+    secondaryDmg: clamp(Number(s.secondaryDmg) || 0, 0, 130),
+    secondaryCd: clamp(Number(s.secondaryCd) || 1.5, 0.25, 4.6),
+    secondarySpeed: clamp(Number(s.secondarySpeed) || 36, 18, 135),
+    secondaryEnergy: clamp(Number(s.secondaryEnergy) || 12, 0, 38),
+    secondaryHeat: clamp(Number(s.secondaryHeat) || 8, 0, 32),
     secondaryKind: String(s.secondaryKind || 'rocket'),
-    abilities: Array.isArray(s.abilities) ? s.abilities.slice(0, 4) : []
+    secondaryMelee: Boolean(s.secondaryMelee),
+    secondaryAoe: clamp(Number(s.secondaryAoe) || 0, 0, 8),
+    abilities: Array.isArray(s.abilities) ? s.abilities.slice(0, 4) : [],
+    partSeeds
   };
 }
 
@@ -245,6 +275,31 @@ export class AuthoritativeMatch {
     this.actors = players.map((p, idx) => {
       const sp = this.arena.spawns[idx % 4];
       const st = sanitizeSummaryStats(p.summaryStats);
+      const partStates = {};
+      let movDur = 140;
+      for (const ps of st.partSeeds) {
+        if (ps.category === 'movement') movDur = ps.durability;
+        partStates[ps.uid] = {
+          uid: ps.uid,
+          componentId: ps.componentId,
+          slotRole: ps.slotRole,
+          mountId: ps.mountId,
+          category: ps.category,
+          label: ps.label,
+          hp: ps.durability,
+          maxHp: ps.durability,
+          state: 'healthy',
+          disabled: false,
+          destroyed: false,
+          coolingCapacity: ps.coolingCapacity,
+          energyOutput: ps.energyOutput,
+          shieldStrength: ps.shieldStrength,
+          damageReduction: ps.damageReduction,
+          statModifiers: ps.statModifiers,
+          hasRadar: ps.hasRadar
+        };
+      }
+      const legHp = Math.max(60, Math.round(movDur * 0.62));
       return {
         id: p.id,
         name: String(p.name || `PILOT-${idx + 1}`).slice(0, 22),
@@ -272,6 +327,8 @@ export class AuthoritativeMatch {
         connected: true,
         spawnProtect: 3.0,
         slowTimer: 0,
+        staggerTimer: 0,
+        hitFlashTimer: 0,
         empTimer: 0,
         stealthTimer: 0,
         overdriveTimer: 0,
@@ -279,16 +336,112 @@ export class AuthoritativeMatch {
         stabilizerTimer: 0,
         anchorTimer: 0,
         radarScanTimer: 0,
+        wasAirborne: false,
+        oneLegHopTimer: 0,
+        ramTimer: 0,
+        ramCd: 0,
+        ramHitIds: new Set(),
         primaryCd: 0,
         secondaryCd: 0,
         jumpCd: 0,
         abilityCds: [0, 0, 0, 0],
+        abilityEnabled: st.abilities.map((ab) => Boolean(ab)),
+        partStates,
+        limbStates: {
+          legR: { hp: legHp, maxHp: legHp, disabled: false, destroyed: false },
+          legL: { hp: legHp, maxHp: legHp, disabled: false, destroyed: false }
+        },
+        liveSpeed: st.speed,
+        liveAccel: st.accel,
+        liveJump: st.jumpPower,
+        liveCanFly: st.canFly,
+        liveCooling: st.cooling,
+        liveDamageResist: st.damageResist,
+        liveRadar: st.hasRadar,
+        hasAnyWeapon: Boolean(st.primaryDmg > 0 || st.secondaryDmg > 0),
+        legsDestroyedCount: 0,
+        movementDisabled: false,
         kills: 0,
         damageDealt: 0,
         damageTaken: 0,
         score: 0,
         input: { forward: 0, strafe: 0, yaw: sp.facing, pitch: 0, firePrimary: false, fireSecondary: false, jump: false, boost: false, ability1: false, ability2: false, ability3: false, ability4: false }
       };
+    });
+  }
+
+  recomputeRuntime(a) {
+    const st = a.stats;
+    let speedMult = 1;
+    let damageResistLost = 0;
+    let coolingLost = 0;
+    let energyLost = 0;
+    let maxShieldCap = st.maxShield;
+    let radarAlive = false;
+    let hasAnyRadarPart = false;
+    let movDestroyed = false;
+    for (const ps of Object.values(a.partStates)) {
+      if (ps.hasRadar) {
+        hasAnyRadarPart = true;
+        if (!ps.destroyed && !ps.disabled) radarAlive = true;
+      }
+      if (ps.destroyed || ps.disabled) {
+        if (ps.slotRole === 'movement') movDestroyed = true;
+        damageResistLost += ps.damageReduction || 0;
+        coolingLost += ps.coolingCapacity || 0;
+        energyLost += ps.energyOutput || 0;
+        maxShieldCap -= ps.shieldStrength || 0;
+        if (ps.statModifiers) {
+          speedMult -= Number(ps.statModifiers.speedMult) || 0;
+          damageResistLost += Number(ps.statModifiers.damageResistAdd) || 0;
+          coolingLost += Number(ps.statModifiers.coolingAdd) || 0;
+        }
+      }
+    }
+    const legsOut = (a.limbStates.legR.destroyed ? 1 : 0) + (a.limbStates.legL.destroyed ? 1 : 0);
+    a.legsDestroyedCount = legsOut;
+    a.movementDisabled = movDestroyed || legsOut >= 2;
+    speedMult = clamp(speedMult, 0.72, 1.35);
+
+    if (movDestroyed) {
+      a.liveSpeed = Math.max(7.2, st.speed * 0.34);
+      a.liveAccel = Math.max(12, st.accel * 0.48);
+      a.liveJump = 5.6;
+      a.liveCanFly = false;
+    } else if (legsOut === 1) {
+      a.liveSpeed = st.speed * speedMult * 0.58;
+      a.liveAccel = st.accel * 0.74;
+      a.liveJump = st.jumpPower * 0.78;
+      a.liveCanFly = st.canFly;
+    } else if (legsOut >= 2) {
+      a.liveCanFly = st.canFly;
+      a.liveSpeed = st.canFly ? st.speed * speedMult * 0.78 : Math.max(6.8, st.speed * 0.34);
+      a.liveAccel = st.accel * 0.5;
+      a.liveJump = 5.4;
+    } else {
+      a.liveSpeed = st.speed * speedMult;
+      a.liveAccel = st.accel;
+      a.liveJump = st.jumpPower;
+      a.liveCanFly = st.canFly;
+    }
+
+    a.liveCooling = Math.max(10, st.cooling - coolingLost);
+    a.liveDamageResist = clamp(st.damageResist - damageResistLost, 0, 0.48);
+    a.maxShield = Math.max(0, maxShieldCap);
+    a.shield = Math.min(a.shield, a.maxShield);
+    a.maxEnergy = Math.max(50, st.maxEnergy - energyLost);
+    a.energy = Math.min(a.energy, a.maxEnergy);
+    a.liveRadar = hasAnyRadarPart ? radarAlive : st.hasRadar;
+
+    const pLive = !a.stats.primaryUid || (!a.partStates[a.stats.primaryUid]?.destroyed && !a.partStates[a.stats.primaryUid]?.disabled);
+    const sLive = a.stats.secondaryDmg > 0 && (!a.stats.secondaryUid || (!a.partStates[a.stats.secondaryUid]?.destroyed && !a.partStates[a.stats.secondaryUid]?.disabled));
+    a.hasAnyWeapon = pLive || sLive;
+
+    a.abilityEnabled = st.abilities.map((ab) => {
+      if (!ab) return false;
+      if (!ab.sourceUid) return true;
+      const ps = a.partStates[ab.sourceUid];
+      return !ps || (!ps.disabled && !ps.destroyed);
     });
   }
 
@@ -352,9 +505,53 @@ export class AuthoritativeMatch {
       if (!a.alive) continue;
       this.updateActor(a, dt);
     }
+    this.resolveCollisions();
     this.updateProjectiles(dt);
     this.updateFields(dt);
     this.checkEnd();
+  }
+
+  resolveCollisions() {
+    const minDist = 3.7;
+    const H = 4.9;
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < this.actors.length; j++) {
+        const b = this.actors[j];
+        if (!b.alive) continue;
+        if (a.y + H <= b.y + 0.35 || b.y + H <= a.y + 0.35) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= minDist + 0.4) continue;
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const nz = dist > 0.001 ? dz / dist : 0;
+
+        if (a.ramTimer > 0 && !a.ramHitIds.has(b.id) && dist < minDist + 0.5) {
+          a.ramHitIds.add(b.id);
+          const dmg = clamp(32 + (a.stats.totalMass / 260) * 14, 32, 48);
+          this.damage(b, dmg, a, '#ff8e38', false, { hitX: (a.x + b.x) * 0.5, hitY: b.y + 2.6, hitZ: (a.z + b.z) * 0.5, dirX: nx, dirZ: nz, knockback: 18 });
+        }
+        if (b.ramTimer > 0 && !b.ramHitIds.has(a.id) && dist < minDist + 0.5) {
+          b.ramHitIds.add(a.id);
+          const dmg = clamp(32 + (b.stats.totalMass / 260) * 14, 32, 48);
+          this.damage(a, dmg, b, '#ff8e38', false, { hitX: (a.x + b.x) * 0.5, hitY: a.y + 2.6, hitZ: (a.z + b.z) * 0.5, dirX: -nx, dirZ: -nz, knockback: 18 });
+        }
+        if (dist >= minDist) continue;
+        const overlap = minDist - dist;
+        const mA = Math.max(40, a.stats.totalMass), mB = Math.max(40, b.stats.totalMass);
+        const wA = mB / (mA + mB), wB = mA / (mA + mB);
+        a.x -= nx * overlap * wA; a.z -= nz * overlap * wA;
+        b.x += nx * overlap * wB; b.z += nz * overlap * wB;
+        const velAlong = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+        if (velAlong < 0) {
+          const jImp = -1.14 * velAlong * 0.85;
+          a.vx -= nx * jImp * wA; a.vz -= nz * jImp * wA;
+          b.vx += nx * jImp * wB; b.vz += nz * jImp * wB;
+        }
+      }
+    }
   }
 
   updateActor(a, dt) {
@@ -362,6 +559,8 @@ export class AuthoritativeMatch {
     const inp = a.input;
     a.spawnProtect = Math.max(0, a.spawnProtect - dt);
     a.slowTimer = Math.max(0, a.slowTimer - dt);
+    a.staggerTimer = Math.max(0, a.staggerTimer - dt);
+    a.hitFlashTimer = Math.max(0, a.hitFlashTimer - dt);
     a.empTimer = Math.max(0, a.empTimer - dt);
     a.stealthTimer = Math.max(0, a.stealthTimer - dt);
     a.overdriveTimer = Math.max(0, a.overdriveTimer - dt);
@@ -370,6 +569,8 @@ export class AuthoritativeMatch {
     a.anchorTimer = Math.max(0, a.anchorTimer - dt);
     a.radarScanTimer = Math.max(0, a.radarScanTimer - dt);
     a.jumpCd = Math.max(0, a.jumpCd - dt);
+    a.ramCd = Math.max(0, a.ramCd - dt);
+    if (a.ramTimer > 0) { a.ramTimer = Math.max(0, a.ramTimer - dt); if (a.ramTimer <= 0) a.ramHitIds.clear(); }
 
     const cdRate = a.overdriveTimer > 0 ? 1.45 : a.empTimer > 0 ? 0.45 : 1;
     a.primaryCd = Math.max(0, a.primaryCd - dt * cdRate);
@@ -377,7 +578,7 @@ export class AuthoritativeMatch {
     for (let i = 0; i < 4; i++) a.abilityCds[i] = Math.max(0, a.abilityCds[i] - dt * cdRate);
 
     a.energy = Math.min(a.maxEnergy, a.energy + st.energyRegen * (a.overdriveTimer > 0 ? 1.35 : 1) * dt);
-    a.heat = Math.max(0, a.heat - st.cooling * 0.65 * dt);
+    a.heat = Math.max(0, a.heat - a.liveCooling * 0.65 * dt);
     if (a.overheated && a.heat < 30) a.overheated = false;
 
     a.facing = inp.yaw;
@@ -424,33 +625,45 @@ export class AuthoritativeMatch {
       }
     }
 
-    const mult = terrainMult * (a.slowTimer > 0 ? 0.58 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.48 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
-    const maxSpd = st.speed * mult;
-    a.vx += wx * st.accel * mult * dt;
-    a.vz += wz * st.accel * mult * dt;
-    const cs = Math.hypot(a.vx, a.vz);
-    if (cs > maxSpd) { a.vx = (a.vx / cs) * maxSpd; a.vz = (a.vz / cs) * maxSpd; }
+    const mult = terrainMult * (a.staggerTimer > 0 ? 0.58 : 1) * (a.slowTimer > 0 ? 0.58 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.46 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
+    const maxSpd = a.liveSpeed * mult;
+    if (a.ramTimer <= 0) {
+      a.vx += wx * a.liveAccel * mult * dt;
+      a.vz += wz * a.liveAccel * mult * dt;
+      const cs = Math.hypot(a.vx, a.vz);
+      if (cs > maxSpd) { a.vx = (a.vx / cs) * maxSpd; a.vz = (a.vz / cs) * maxSpd; }
+    }
+
+    if (a.legsDestroyedCount === 1 && a.y <= 0.24 && wm > 0.2 && !a.liveCanFly) {
+      a.oneLegHopTimer -= dt;
+      if (a.oneLegHopTimer <= 0) { a.oneLegHopTimer = 0.54; a.vy = Math.max(a.vy, 6.2); }
+    }
 
     if (inp.jump && a.anchorTimer <= 0) {
-      if (st.canFly) {
-        if (a.energy > 3) { a.vy += 20 * dt; a.energy = Math.max(0, a.energy - 9 * dt); }
-      } else if (a.y <= 0.08 && a.jumpCd <= 0) {
-        a.vy = Math.max(8.5, st.jumpPower * 1.1);
-        a.jumpCd = 0.65;
+      if (a.liveCanFly) {
+        if (a.energy > 3) { a.vy = Math.min(15, a.vy + 26 * dt); a.energy = Math.max(0, a.energy - 10 * dt); }
+      } else if (a.y <= 0.24 && a.jumpCd <= 0) {
+        a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.liveJump * 1.15);
+        a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
       }
     }
 
+    const prevVy = a.vy;
     a.x += a.vx * dt;
     a.z += a.vz * dt;
     a.y += a.vy * dt;
-    if (st.canFly) {
-      a.vy -= 5.2 * dt;
-      a.vy *= Math.pow(0.3, dt);
-      a.y = clamp(a.y, 1.4, 7.2);
+    if (a.liveCanFly) {
+      a.vy -= 8.0 * dt;
+      a.vy *= Math.pow(0.32, dt);
+      a.y = clamp(a.y, 0, 12.0);
     } else {
       if (a.y > 0 || a.vy > 0) a.vy -= 26 * dt;
-      if (a.y < 0) { a.y = 0; a.vy = 0; }
+      if (a.y < 0) {
+        if (a.wasAirborne && prevVy < -4.5) this.events.push({ kind: 'land', actorId: a.id, x: a.x, y: 0, z: a.z, color: '#cfe0f0', impactVy: Math.abs(prevVy) });
+        a.y = 0; a.vy = 0;
+      }
     }
+    a.wasAirborne = a.y > 0.3;
 
     const damp = Math.pow(wm < 0.05 && this.arena.surfaceType !== 'ice' ? this.arena.friction * 0.88 : this.arena.friction, dt * 60);
     a.vx *= damp;
@@ -535,29 +748,40 @@ export class AuthoritativeMatch {
       }
     }
 
-    // Weapons
+    // Weapons + Manual Emergency Ram fallback when all weapons are destroyed!
     if (!a.overheated) {
-      if (inp.firePrimary && a.primaryCd <= 0 && a.energy >= st.primaryEnergy) {
-        a.primaryCd = st.primaryCd;
-        a.energy -= st.primaryEnergy;
-        a.heat = Math.min(100, a.heat + st.primaryHeat);
-        if (a.heat >= 100) a.overheated = true;
-        this.spawnProjectile(a, st.primaryKind, st.primaryDmg, st.primarySpeed, fx, fz);
+      const pLive = !st.primaryUid || (!a.partStates[st.primaryUid]?.destroyed && !a.partStates[st.primaryUid]?.disabled);
+      const sLive = st.secondaryDmg > 0 && (!st.secondaryUid || (!a.partStates[st.secondaryUid]?.destroyed && !a.partStates[st.secondaryUid]?.disabled));
+      if (inp.firePrimary) {
+        if (pLive && a.primaryCd <= 0 && a.energy >= st.primaryEnergy) {
+          a.primaryCd = st.primaryCd;
+          a.energy -= st.primaryEnergy;
+          a.heat = Math.min(100, a.heat + st.primaryHeat);
+          if (a.heat >= 100) a.overheated = true;
+          this.spawnProjectile(a, st.primaryKind, st.primaryDmg, st.primarySpeed, fx, fz, 'primary', st.primaryUid, st.primaryId, st.primaryMelee, st.primaryAoe);
+        } else if (!pLive && !sLive && a.ramCd <= 0 && a.ramTimer <= 0 && a.energy >= 14) {
+          a.energy -= 14; a.heat = Math.min(100, a.heat + 10);
+          const dx = wm > 0.1 ? wx : fx, dz = wm > 0.1 ? wz : fz;
+          const imp = !a.movementDisabled || a.liveCanFly ? 34 : 22;
+          a.ramTimer = 0.44; a.ramCd = 2.6; a.ramHitIds.clear();
+          a.vx = dx * imp; a.vz = dz * imp; if (a.y < 0.3) a.vy = Math.max(a.vy, 3.6);
+          this.events.push({ kind: 'ram', actorId: a.id, x: a.x, y: a.y + 2.2, z: a.z, dirX: dx, dirZ: dz, color: '#ff8e38', text: 'EMERGENCY RAM!' });
+        }
       }
-      if (inp.fireSecondary && st.secondaryDmg > 0 && a.secondaryCd <= 0 && a.energy >= st.secondaryEnergy) {
+      if (inp.fireSecondary && sLive && a.secondaryCd <= 0 && a.energy >= st.secondaryEnergy) {
         a.secondaryCd = st.secondaryCd;
         a.energy -= st.secondaryEnergy;
         a.heat = Math.min(100, a.heat + st.secondaryHeat);
         if (a.heat >= 100) a.overheated = true;
-        this.spawnProjectile(a, st.secondaryKind, st.secondaryDmg, st.secondarySpeed, fx, fz);
+        this.spawnProjectile(a, st.secondaryKind, st.secondaryDmg, st.secondarySpeed, fx, fz, 'secondary', st.secondaryUid, st.secondaryId, st.secondaryMelee, st.secondaryAoe);
       }
     }
 
-    // Abilities 1..4
+    // Abilities 1..4 (gated by source component live status!)
     const keys = [inp.ability1, inp.ability2, inp.ability3, inp.ability4];
     for (let i = 0; i < 4; i++) {
       const ab = st.abilities[i];
-      if (!ab || !keys[i] || a.abilityCds[i] > 0 || a.overheated) continue;
+      if (!ab || !a.abilityEnabled[i] || !keys[i] || a.abilityCds[i] > 0 || a.overheated) continue;
       const eCost = (Number(ab.energyCost) || 14) * st.abEnMult;
       if (a.energy < eCost) continue;
       a.energy -= eCost;
@@ -597,27 +821,41 @@ export class AuthoritativeMatch {
     }
   }
 
-  spawnProjectile(a, kind, dmg, spd, fx, fz) {
-    const mx = a.x + fx * 1.9;
-    const my = a.y + 1.85;
-    const mz = a.z + fz * 1.9;
+  spawnProjectile(a, kind, dmg, spd, fx, fz, slotRole = 'primary', partUid = null, componentId = null, isMelee = false, aoeRadius = 0) {
+    const sideSign = slotRole === 'secondary' ? -1 : 1;
+    const mx = a.x + fx * 1.85 + Math.cos(a.facing) * sideSign * 0.95;
+    const my = a.y + 3.05;
+    const mz = a.z + fz * 1.85 - Math.sin(a.facing) * sideSign * 0.95;
     const dy = Math.sin(a.aimPitch);
     const ch = Math.cos(a.aimPitch);
     const count = kind === 'burst' ? 3 : kind === 'rocket' ? 2 : 1;
     const col = a.color;
+    const recoil = kind === 'rocket' ? 0.42 : kind === 'burst' ? 0.34 : kind === 'arc' ? 0.14 : isMelee ? 0.32 : 0.22;
+    const kb = kind === 'rocket' ? 14.5 : kind === 'hammer' ? 18 : kind === 'burst' ? 9.5 : kind === 'beam' ? 8.0 : kind === 'arc' ? 4.5 : 6.5;
+
     this.events.push({ kind: 'muzzle', x: mx, y: my, z: mz, color: col });
+    this.events.push({
+      kind: 'fire', actorId: a.id, componentId, partUid, slotRole, mountId: slotRole,
+      weaponKind: kind, isMelee, recoilStrength: recoil,
+      dirX: fx * ch, dirY: dy, dirZ: fz * ch, x: mx, y: my, z: mz, color: col
+    });
+    if (kind === 'beam') {
+      this.events.push({ kind: 'beam', x: mx, y: my, z: mz, tx: mx + fx * 40, ty: Math.max(0.4, my + dy * 40), tz: mz + fz * 40, color: col });
+    }
     for (let i = 0; i < count; i++) {
-      const off = (i - (count - 1) / 2) * 0.06;
+      const off = (i - (count - 1) / 2) * 0.055;
       this.projectiles.push({
         id: this.nextProjId++,
         ownerId: a.id,
         kind,
         x: mx, y: my, z: mz,
-        vx: Math.sin(a.facing + off) * ch * spd,
-        vy: dy * spd,
-        vz: Math.cos(a.facing + off) * ch * spd,
+        vx: Math.sin(a.facing + off) * ch * (isMelee ? 19 : spd),
+        vy: dy * (isMelee ? 0 : spd),
+        vz: Math.cos(a.facing + off) * ch * (isMelee ? 19 : spd),
         damage: dmg / (count > 1 ? count * 0.72 : 1),
-        life: kind === 'disc' ? 2.4 : kind === 'beam' ? 0.35 : 1.75,
+        knockback: kb / (count > 1 ? 1.4 : 1),
+        aoeRadius,
+        life: isMelee ? 0.25 : kind === 'disc' ? 2.4 : kind === 'beam' ? 0.35 : 1.75,
         bounces: kind === 'disc' ? 3 : 0,
         pierceShield: kind === 'blade',
         color: col
@@ -645,11 +883,15 @@ export class AuthoritativeMatch {
       let hit = false;
       for (const t of this.actors) {
         if (!t.alive || t.id === p.ownerId) continue;
-        if (Math.hypot(p.x - t.x, p.z - t.z) < 2.25 && Math.abs(p.y - (t.y + 1.6)) < 2.6) {
+        if (Math.hypot(p.x - t.x, p.z - t.z) < 2.35 && Math.abs(p.y - (t.y + 2.6)) < 3.15) {
           const att = this.actors.find((x) => x.id === p.ownerId) || null;
+          const pm = Math.hypot(p.vx, p.vz) || 1;
           if (p.kind === 'cryo') t.slowTimer = Math.max(t.slowTimer, 2.2);
-          if (p.kind === 'gravity') this.fields.push({ id: this.nextProjId++, ownerId: p.ownerId, kind: 'gravity', x: p.x, z: p.z, radius: 7, life: 3, strength: 18 });
-          this.damage(t, p.damage, att, p.color, p.pierceShield);
+          if (p.kind === 'gravity') this.fields.push({ id: this.nextProjId++, ownerId: p.ownerId, kind: 'gravity', x: p.x, z: p.z, radius: 7, life: 3, strength: 20 });
+          if (p.aoeRadius > 0) this.events.push({ kind: 'explosion', x: p.x, y: p.y, z: p.z, color: p.color, radius: p.aoeRadius });
+          this.damage(t, p.damage, att, p.color, p.pierceShield, {
+            hitX: p.x, hitY: p.y, hitZ: p.z, dirX: p.vx / pm, dirZ: p.vz / pm, knockback: p.knockback || 6.5
+          });
           hit = true;
           break;
         }
@@ -674,27 +916,98 @@ export class AuthoritativeMatch {
     }
   }
 
-  damage(target, amount, attacker, color, pierceShield = false) {
+  resolveHitZone(target, hx, hy, hz) {
+    const dx = hx - target.x, dz = hz - target.z;
+    const c = Math.cos(target.facing), s = Math.sin(target.facing);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    const ly = hy - target.y;
+    if (ly >= 3.85 && Math.abs(lx) < 0.95) return 'head';
+    if (ly < 2.2) return lx >= 0 ? 'leg_r' : 'leg_l';
+    if (lz < -0.45 && ly >= 2.2 && ly < 4.1) return 'back';
+    if (lx >= 0.68 && ly >= 2.2 && ly < 4.25) return 'arm_r';
+    if (lx <= -0.68 && ly >= 2.2 && ly < 4.25) return 'arm_l';
+    return 'torso';
+  }
+
+  applyZoneDamage(target, zone, dmg) {
+    if (zone === 'leg_r' || zone === 'leg_l') {
+      const leg = zone === 'leg_r' ? target.limbStates.legR : target.limbStates.legL;
+      if (!leg.destroyed) {
+        leg.hp = Math.max(0, leg.hp - dmg);
+        if (leg.hp <= 0) {
+          leg.disabled = true; leg.destroyed = true;
+          this.recomputeRuntime(target);
+          this.events.push({
+            kind: 'part_destroyed', actorId: target.id, partUid: zone, zone,
+            slotRole: 'movement', x: target.x, y: target.y + 1.2, z: target.z, color: '#ff7033',
+            text: target.legsDestroyedCount >= 2 ? 'BOTH LEGS DESTROYED — EMERGENCY MOVEMENT ACTIVE' : `${zone === 'leg_r' ? 'RIGHT' : 'LEFT'} LEG DESTROYED — HOPPING`
+          });
+        }
+      }
+    }
+    const parts = Object.values(target.partStates).filter((p) => !p.destroyed);
+    const ps =
+      zone === 'head' ? parts.find((p) => p.slotRole === 'sensor')
+      : zone === 'arm_r' ? parts.find((p) => p.slotRole === 'primary')
+      : zone === 'arm_l' ? parts.find((p) => p.slotRole === 'secondary')
+      : zone === 'torso' ? parts.find((p) => p.slotRole === 'defence') || parts.find((p) => p.slotRole === 'enhancement')
+      : zone === 'back' ? parts.find((p) => p.slotRole === 'special') || parts.find((p) => p.slotRole === 'utility') || parts.find((p) => p.slotRole === 'enhancement')
+      : parts.find((p) => p.slotRole === 'movement');
+    if (!ps) return;
+    ps.hp = Math.max(0, ps.hp - dmg);
+    ps.state = ps.hp <= 0 ? 'destroyed' : ps.hp / ps.maxHp <= 0.35 ? 'heavy_damaged' : ps.hp / ps.maxHp <= 0.72 ? 'damaged' : 'healthy';
+    this.events.push({ kind: 'part_hit', actorId: target.id, partUid: ps.uid, zone, hp: Math.round(ps.hp), maxHp: ps.maxHp, state: ps.state, x: target.x, y: target.y + 2.8, z: target.z, color: '#ffb83d' });
+    if (ps.hp <= 0) {
+      ps.disabled = true; ps.destroyed = true; ps.state = 'destroyed';
+      const hadW = target.hasAnyWeapon;
+      this.recomputeRuntime(target);
+      this.events.push({ kind: 'part_destroyed', actorId: target.id, partUid: ps.uid, componentId: ps.componentId, slotRole: ps.slotRole, zone, x: target.x, y: target.y + 3.0, z: target.z, color: '#ff6b2b', text: `${ps.label.toUpperCase()} OFFLINE` });
+      if (hadW && !target.hasAnyWeapon) {
+        this.events.push({ kind: 'alert', actorId: target.id, x: target.x, y: target.y + 3.4, z: target.z, color: '#ff8e38', text: 'ALL WEAPONS OFFLINE — EMERGENCY RAM AVAILABLE (LMB/J)' });
+      }
+    }
+  }
+
+  damage(target, amount, attacker, color, pierceShield = false, meta = null) {
     if (!target.alive || target.spawnProtect > 0) return;
-    let dmg = amount * (1 - target.stats.damageResist);
+    let dmg = amount * (1 - target.liveDamageResist);
     if (target.phaseTimer > 0) dmg *= 0.4;
     if (target.stabilizerTimer > 0) dmg *= 0.72;
+    const shieldedHit = !pierceShield && target.shield > 0 && target.empTimer <= 0;
     let rem = dmg;
-    if (!pierceShield && target.shield > 0 && target.empTimer <= 0) {
+    if (shieldedHit) {
       const abs = Math.min(target.shield, rem);
       target.shield -= abs;
       rem -= abs;
     }
     target.hp = Math.max(0, target.hp - rem);
     target.damageTaken += dmg;
+    target.hitFlashTimer = 0.14;
     if (attacker) { attacker.damageDealt += dmg; attacker.score += dmg; }
-    this.events.push({ kind: 'hit', x: target.x, y: target.y + 1.8, z: target.z, color, text: `${Math.round(dmg)}` });
+    if (meta && meta.hitX !== undefined) {
+      const zone = this.resolveHitZone(target, meta.hitX, meta.hitY, meta.hitZ);
+      const partDmg = shieldedHit ? rem : dmg;
+      if (partDmg > 0.4) this.applyZoneDamage(target, zone, partDmg);
+    }
+    if (meta && meta.knockback && meta.dirX !== undefined) {
+      const massF = 135 / Math.max(60, target.stats.totalMass);
+      const stabF = 1 / (1 + target.stats.stability * 0.008);
+      const airF = target.y > 0.4 ? 1.28 : 1;
+      const shF = shieldedHit ? 0.42 : 1;
+      const imp = clamp(meta.knockback * massF * stabF * airF * shF * (target.anchorTimer > 0 ? 0.18 : 1), -22, 22);
+      target.vx += meta.dirX * imp;
+      target.vz += meta.dirZ * imp;
+      if (Math.abs(imp) >= 12.5) target.staggerTimer = Math.max(target.staggerTimer, 0.34);
+      this.events.push({ kind: 'knockback', actorId: target.id, x: meta.hitX ?? target.x, y: meta.hitY ?? target.y + 2.6, z: meta.hitZ ?? target.z, dirX: meta.dirX, dirZ: meta.dirZ, strength: Math.abs(imp), heavy: Math.abs(imp) >= 12.5, shielded: shieldedHit, color });
+    }
+    this.events.push({ kind: 'hit', actorId: target.id, x: meta?.hitX ?? target.x, y: meta?.hitY ?? target.y + 2.4, z: meta?.hitZ ?? target.z, color, text: `${Math.round(dmg)}`, shielded: shieldedHit });
     if (target.hp <= 0) {
       target.alive = false;
       this.elimOrder.push(target.id);
       if (attacker) { attacker.kills++; attacker.score += 500; }
-      this.events.push({ kind: 'explosion', x: target.x, y: target.y + 1.5, z: target.z, color: '#ff7033', radius: 6.5 });
-      this.events.push({ kind: 'eliminated', x: target.x, y: target.y + 1.5, z: target.z, color: '#ff7033', actorId: target.id, text: `${target.name} ELIMINATED` });
+      this.events.push({ kind: 'explosion', x: target.x, y: target.y + 2.2, z: target.z, color: '#ff7033', radius: 6.5 });
+      this.events.push({ kind: 'eliminated', x: target.x, y: target.y + 2.2, z: target.z, color: '#ff7033', actorId: target.id, text: `${target.name} ELIMINATED` });
     }
   }
 
@@ -752,6 +1065,23 @@ export class AuthoritativeMatch {
         stealth: a.stealthTimer > 0, overdrive: a.overdriveTimer > 0, phase: a.phaseTimer > 0,
         radarScan: a.radarScanTimer > 0, spawnProtect: a.spawnProtect > 0,
         primaryCd: a.primaryCd, secondaryCd: a.secondaryCd, abilityCds: a.abilityCds,
+        abilityEnabled: a.abilityEnabled,
+        hasAnyWeapon: a.hasAnyWeapon,
+        hasRadar: a.liveRadar,
+        legsDestroyedCount: a.legsDestroyedCount,
+        movementDisabled: a.movementDisabled,
+        ramCd: a.ramCd,
+        ramActive: a.ramTimer > 0,
+        hitFlash: a.hitFlashTimer > 0,
+        vy: a.vy,
+        limbStates: a.limbStates,
+        partStates: Object.fromEntries(
+          Object.entries(a.partStates).map(([k, v]) => [k, {
+            uid: v.uid, componentId: v.componentId, slotRole: v.slotRole, mountId: v.mountId,
+            category: v.category, label: v.label, hp: Math.round(v.hp), maxHp: v.maxHp,
+            state: v.state, disabled: v.disabled, destroyed: v.destroyed
+          }])
+        ),
         kills: a.kills, damageDealt: Math.round(a.damageDealt)
       })),
       projectiles: this.projectiles.map((p) => ({

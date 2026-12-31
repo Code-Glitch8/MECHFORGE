@@ -423,7 +423,7 @@ export function computeRobotStats(design: RobotDesign): RobotStats {
   }
 
   const effectiveHp = coreDurability + maxShield * 1.1 + repairPower * 0.8 * modifiers.repairMult;
-  const offensiveRating = clamp(Math.round(dpsEstimate * 1.42), 10, 100);
+  const offensiveRating = clamp(Math.round(dpsEstimate * 1.18), 10, 100);
   const defensiveRating = clamp(Math.round((effectiveHp / 13.5) + modifiers.damageResist * 120 + stability * 0.2), 10, 100);
   const utilityRating = clamp(Math.round(utilityScore + (hasRadar ? 20 : 0) + (repairPower > 0 ? 18 : 0)), 10, 100);
   const availableAbilities = getRegisteredAbilities(design);
@@ -432,15 +432,15 @@ export function computeRobotStats(design: RobotDesign): RobotStats {
   if (canFly) archetype = 'Aerial';
   else if (canHover) archetype = 'Hovercraft';
   else if (meleeScore > rangedScore * 1.2) archetype = 'Brawler';
-  else if (defensiveRating > 74 && movementSpeed < 14) archetype = 'Heavy Tank';
-  else if (movementSpeed > 19.5) archetype = 'Scout';
+  else if (defensiveRating > 74 && movementSpeed < 17.5) archetype = 'Heavy Tank';
+  else if (movementSpeed > 24.0) archetype = 'Scout';
   else if (repairPower > 12) archetype = 'Support';
   else if (design.parts.some((p) => p.componentId === 'quadruped_legs')) archetype = 'Walker';
 
   return {
     simple: {
       durability: clamp(Math.round(coreDurability / 11.2), 8, 100),
-      speed: clamp(Math.round((movementSpeed / 25) * 100), 8, 100),
+      speed: clamp(Math.round((movementSpeed / 31) * 100), 8, 100),
       mobility: clamp(Math.round(turningSpeed * 12 + acceleration * 1.2 + flightCapability * 0.25), 8, 100),
       attack: offensiveRating,
       defence: defensiveRating,

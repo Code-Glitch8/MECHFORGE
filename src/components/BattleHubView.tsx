@@ -56,8 +56,36 @@ function buildSummaryStats(design: RobotDesign) {
 
   const slots = ensureAbilitySlots(design);
   const abMap = new Map(st.availableAbilities.map((a) => [a.id, a]));
-  const abilities = [slots.slot1, slots.slot2, slots.slot3, slots.slot4].map((id) => (id ? abMap.get(id) ?? null : null));
+  const abilities = [slots.slot1, slots.slot2, slots.slot3, slots.slot4].map((id) => {
+    const ab = id ? abMap.get(id) ?? null : null;
+    if (!ab) return null;
+    const srcPart = design.parts.find((p) => p.componentId === ab.sourceComponentId);
+    return { ...ab, sourceUid: srcPart?.uid ?? null };
+  });
+  const partSeeds = design.parts
+    .filter((p) => p.slotRole !== 'chassis')
+    .map((p) => {
+      const def = getComponent(p.componentId);
+      return {
+        uid: p.uid,
+        componentId: p.componentId,
+        slotRole: p.slotRole,
+        mountId: p.mountId,
+        category: def.category,
+        label: def.name,
+        durability: Math.max(55, Math.round(def.durability)),
+        coolingCapacity: def.coolingCapacity ?? 0,
+        energyOutput: def.energyOutput ?? 0,
+        shieldStrength: def.shieldStrength ?? 0,
+        damageReduction: def.damageReduction ?? 0,
+        armorBonus: def.armorBonus ?? 0,
+        statModifiers: def.statModifiers ?? null,
+        hasRadar: Boolean(def.detectionRange)
+      };
+    });
   return {
+    totalMass: st.totalMass,
+    stability: st.stability,
     coreDurability: st.coreDurability,
     maxShield: st.maxShield,
     energyCapacity: st.energyCapacity,
@@ -70,20 +98,30 @@ function buildSummaryStats(design: RobotDesign) {
     canHover: st.canHover,
     isAmphibious: st.isAmphibious,
     hasMagnetic: st.hasMagnetic,
+    hasRadar: st.hasRadar,
     modifiers: st.modifiers,
-    primaryDmg: pDef ? Math.round((pDef.damage ?? 20) * (0.85 + pPwr * 0.0035)) : 20,
+    primaryUid: pPart?.uid ?? null,
+    primaryId: pDef?.id ?? null,
+    primaryDmg: pDef ? Math.round((pDef.damage ?? 25) * (0.85 + pPwr * 0.0035)) : 25,
     primaryCd: pDef ? Math.max(0.24, (pDef.cooldown ?? 0.9) * (1.2 - pFreq * 0.004)) : 0.9,
     primarySpeed: pDef?.projectileSpeed ?? 44,
     primaryEnergy: pDef ? pDef.energyCost * st.modifiers.energyCostMult : 8,
     primaryHeat: pDef?.heatGeneration ?? 5,
     primaryKind: pDef?.weaponKind ?? 'pulse',
-    secondaryDmg: sDef ? Math.round((sDef.damage ?? 24) * (0.85 + sPwr * 0.0035)) : 0,
+    primaryMelee: Boolean(pDef?.isMelee),
+    primaryAoe: pDef?.aoeRadius ?? 0,
+    secondaryUid: sPart?.uid ?? null,
+    secondaryId: sDef?.id ?? null,
+    secondaryDmg: sDef ? Math.round((sDef.damage ?? 28) * (0.85 + sPwr * 0.0035)) : 0,
     secondaryCd: sDef ? Math.max(0.28, (sDef.cooldown ?? 1.4) * (1.2 - sFreq * 0.004)) : 1.4,
     secondarySpeed: sDef?.projectileSpeed ?? 36,
     secondaryEnergy: sDef ? sDef.energyCost * st.modifiers.energyCostMult : 12,
     secondaryHeat: sDef?.heatGeneration ?? 8,
     secondaryKind: sDef?.weaponKind ?? 'rocket',
-    abilities
+    secondaryMelee: Boolean(sDef?.isMelee),
+    secondaryAoe: sDef?.aoeRadius ?? 0,
+    abilities,
+    partSeeds
   };
 }
 
