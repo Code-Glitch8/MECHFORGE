@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './game/audio';
 import { COMPONENTS, getComponent } from './game/catalog';
-import { CRATES, purchaseSkinAtomic, rollCratesAtomic, type CrateRollOutcome } from './game/cosmeticEconomy';
+import { CRATES, rollCratesAtomic, type CrateRollOutcome } from './game/cosmeticEconomy';
 import {
   createNewLocalProfile,
   deleteLocalProfile,
@@ -9,12 +9,13 @@ import {
   saveEncryptedProfile
 } from './game/cryptoStore';
 import { migrateRobotDesign } from './game/profileMigrations';
-import { COSMETIC_RARITY_META, SKINS } from './game/skins';
+import { SKINS } from './game/skins';
 import { computeRobotStats, equipPartOnDesign } from './game/stats';
 import type {
   AppView,
   ComponentDef,
   CrateTier,
+  GameSettings,
   LocalFriend,
   MatchRecord,
   MatchStanding,
@@ -180,7 +181,7 @@ export function App() {
           </button>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'center' }}>
             <ShieldCheck size={14} color="#38b87c" />
-            Stored locally with AES-GCM-256 encryption. No account or cloud database required.
+            Stored locally and encrypted on this device. No account or cloud database required.
           </div>
         </div>
       </div>
@@ -266,17 +267,13 @@ export function App() {
     toast(`Equipped ${def.name} on ${activeRobot.name}`, 'cyan');
   };
 
-  const handleBuySkin = (skin: SkinDef) => {
+  const handleUpdateSettings = (patch: Partial<GameSettings>) => {
     const cur = profileRef.current;
     if (!cur) return;
-    const res = purchaseSkinAtomic(cur, skin.id);
-    if (res.error) {
-      toast(res.error, 'danger');
-      return;
-    }
-    soundEngine.buy();
-    commitProfile(res.nextProfile);
-    toast(`Unlocked ${skin.name} (${COSMETIC_RARITY_META[skin.rarity].label})!`, 'ok');
+    const nextSettings = { ...cur.settings, ...patch };
+    soundEngine.enabled = nextSettings.audioEnabled;
+    soundEngine.volume = nextSettings.sfxVolume;
+    commitProfile({ ...cur, settings: nextSettings });
   };
 
   const handleEquipPartSkin = (partUid: string, skinId: string) => {
@@ -414,30 +411,33 @@ export function App() {
 
   return (
     <div className="mf-app">
-      <header className="mf-topbar">
-        <button className="mf-brand" onClick={() => { soundEngine.click(); setActiveMatch(null); setView('menu'); }}>
-          <span className="mf-brand-mark">M</span>
-          <span>MECHFORGE</span>
-        </button>
+      {/* Hide top navigation bar entirely during active matches — Escape menu replaces it! */}
+      {!activeMatch && (
+        <header className="mf-topbar">
+          <button className="mf-brand" onClick={() => { soundEngine.click(); setActiveMatch(null); setView('menu'); }}>
+            <span className="mf-brand-mark">M</span>
+            <span>MECHFORGE</span>
+          </button>
 
-        <nav className="mf-nav" aria-label="Primary navigation">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={`mf-nav-item ${!activeMatch && view === id ? 'active' : ''}`}
-              onClick={() => { soundEngine.click(); setActiveMatch(null); setView(id); }}
-            >
-              <Icon size={13} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
+          <nav className="mf-nav" aria-label="Primary navigation">
+            {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                className={`mf-nav-item ${view === id ? 'active' : ''}`}
+                onClick={() => { soundEngine.click(); setActiveMatch(null); setView(id); }}
+              >
+                <Icon size={13} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
 
-        <div className="mf-topbar-stats">
-          <div className="mf-stat-chip" style={{ color: '#f2c057' }}>{profile.credits} CR</div>
-          <div className="mf-stat-chip" style={{ color: '#8cd8f5' }}>{profile.localRating} LR</div>
-        </div>
-      </header>
+          <div className="mf-topbar-stats">
+            <div className="mf-stat-chip" style={{ color: '#f2c057' }}>{profile.credits} CR</div>
+            <div className="mf-stat-chip" style={{ color: '#8cd8f5' }}>{profile.localRating} LR</div>
+          </div>
+        </header>
+      )}
 
       <main className="mf-main-stage">
         {activeMatch ? (
@@ -449,6 +449,7 @@ export function App() {
             playerName={profile.username}
             settings={profile.settings}
             online={activeMatch.online}
+            onUpdateSettings={handleUpdateSettings}
             onFinished={handleMatchFinished}
             onExit={() => {
               activeMatch.online?.ws.close();
@@ -458,6 +459,11 @@ export function App() {
               activeMatch.online?.ws.close();
               setActiveMatch(null);
               setView('garage');
+            }}
+            onOpenMainMenu={() => {
+              activeMatch.online?.ws.close();
+              setActiveMatch(null);
+              setView('menu');
             }}
           />
         ) : view === 'menu' ? (
@@ -573,8 +579,8 @@ export function App() {
             onDuplicateRobot={handleDuplicateRobot}
             onDeleteRobot={handleDeleteRobot}
             onBuyComponent={handleBuyComponent}
-            onBuySkin={handleBuySkin}
             onEquipPartSkin={handleEquipPartSkin}
+            onOpenCases={() => setView('market')}
             onTestFight={() => setActiveMatch({
               matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
               mode: 'practice',
@@ -597,7 +603,6 @@ export function App() {
             activeRobot={activeRobot}
             onBuyComponent={handleBuyComponent}
             onEquipComponent={handleEquipFromMarket}
-            onBuySkin={handleBuySkin}
             onEquipSkin={handleEquipSkinGlobal}
             onOpenCrates={handleOpenCrates}
           />
@@ -605,8 +610,8 @@ export function App() {
           <SkinCollectionView
             profile={profile}
             activeRobot={activeRobot}
-            onBuySkin={handleBuySkin}
             onEquipSkin={handleEquipSkinGlobal}
+            onOpenCases={() => setView('market')}
           />
         ) : view === 'blueprints' ? (
           <BlueprintsView

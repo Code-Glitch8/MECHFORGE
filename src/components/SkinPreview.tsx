@@ -3,7 +3,7 @@ import { getComponent } from '../game/catalog';
 import { COSMETIC_RARITY_META } from '../game/skins';
 import { getCachedSkinThumbnail, renderSkinThumbnail, subscribeThumbnailsRefresh } from '../game/thumbnailRenderer';
 import type { SkinDef } from '../game/types';
-import { Check, Eye, Lock, ShoppingCart, Sparkles } from 'lucide-react';
+import { Check, Eye, Lock, Package, Sparkles } from 'lucide-react';
 
 const skinQueue: (() => void)[] = [];
 let skinPumping = false;
@@ -109,11 +109,12 @@ export function SkinCard({
   owned,
   equipped,
   compatibleWithActive,
-  credits = 0,
+  credits: _credits = 0,
   compact = false,
   onPreview,
-  onBuy,
-  onEquip
+  onBuy: _onBuy,
+  onEquip,
+  onOpenCases
 }: {
   skin: SkinDef;
   owned: boolean;
@@ -124,10 +125,10 @@ export function SkinCard({
   onPreview: (skin: SkinDef) => void;
   onBuy?: (skin: SkinDef) => void;
   onEquip?: (skin: SkinDef) => void;
+  onOpenCases?: () => void;
 }) {
   const meta = COSMETIC_RARITY_META[skin.rarity];
   const comp = getComponent(skin.componentId);
-  const canAfford = credits >= skin.price;
 
   return (
     <div
@@ -222,17 +223,23 @@ export function SkinCard({
               {equipped ? 'Equipped' : compatibleWithActive === false ? 'Part Off' : 'Equip'}
             </button>
           ) : null
-        ) : onBuy ? (
+        ) : onOpenCases ? (
           <button
-            className={`mf-btn mf-btn-sm ${canAfford ? 'mf-btn-cyan' : ''}`}
+            className="mf-btn mf-btn-sm mf-btn-cyan"
             style={{ flex: 1 }}
-            disabled={!canAfford}
-            onClick={(e) => { e.stopPropagation(); onBuy(skin); }}
+            onClick={(e) => { e.stopPropagation(); onOpenCases(); }}
           >
-            {canAfford ? <ShoppingCart size={11} /> : <Lock size={11} />}
-            {skin.price} CR
+            <Package size={11} />
+            Roll in Cases
           </button>
-        ) : null}
+        ) : (
+          <span
+            className="mf-badge"
+            style={{ flex: 1, justifyContent: 'center', fontSize: 9.5, color: 'var(--text-muted)', borderColor: 'var(--border-subtle)' }}
+          >
+            <Lock size={10} /> CASE DROP
+          </span>
+        )}
       </div>
     </div>
   );

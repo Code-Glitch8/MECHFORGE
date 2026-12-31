@@ -1195,8 +1195,9 @@ export function animateRobotRig(
       ? Object.values(partStates).some((p) => p.slotRole === 'sensor' && (p.disabled || p.destroyed))
       : false;
     const headScan = sensorDisabled ? -0.25 : (spd < 0.8 ? Math.sin(time * 1.1) * 0.24 : THREE.MathUtils.clamp(st.turnVel * 0.1, -0.26, 0.26));
+    const visualPitch = THREE.MathUtils.clamp(inp.aimPitch ?? 0, -0.75, 0.75);
     rig.headGroup.rotation.y = THREE.MathUtils.lerp(rig.headGroup.rotation.y, headScan - torsoTwist * 0.72, Math.min(1, dt * 10));
-    rig.headGroup.rotation.x = THREE.MathUtils.lerp(rig.headGroup.rotation.x, (sensorDisabled ? 0.26 : (inp.aimPitch ?? 0) * -0.45) - st.torsoRecoilPitch * 0.5, Math.min(1, dt * 10));
+    rig.headGroup.rotation.x = THREE.MathUtils.lerp(rig.headGroup.rotation.x, (sensorDisabled ? 0.26 : visualPitch * -0.45) - st.torsoRecoilPitch * 0.5, Math.min(1, dt * 10));
   }
 
   // Expressive articulated humanoid legs: high knee lift, strong stride, real ankle heel-strike/toe-off & dramatic one-leg hopping!
@@ -1262,7 +1263,7 @@ export function animateRobotRig(
     const hopBalanceZ = oneLeg ? wm.side * (0.28 + Math.max(0, Math.sin(hopT)) * 0.22) : 0;
     const ramPoseX = st.ramBlend * -0.58;
     const ramPoseZ = st.ramBlend * wm.side * -0.24;
-    const aimOffset = -(inp.aimPitch ?? 0) * 0.62;
+    const aimOffset = -THREE.MathUtils.clamp(inp.aimPitch ?? 0, -0.78, 0.78) * 0.62;
 
     wm.group.rotation.x = wm.baseRot.x + walkSwing + aimOffset + arm.kickPitch + ramPoseX + vibX;
     wm.group.rotation.y = wm.baseRot.y + (isLeft ? -arm.swing : arm.swing) * 0.72;

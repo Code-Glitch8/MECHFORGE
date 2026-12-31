@@ -11,7 +11,7 @@ import {
   getRecommendedParts,
   isPartCompatible
 } from '../game/stats';
-import type { ComponentCategory, ComponentDef, InstalledPart, PlayerProfile, RobotDesign, SkinDef } from '../game/types';
+import type { ComponentCategory, ComponentDef, InstalledPart, PlayerProfile, RobotDesign } from '../game/types';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -42,8 +42,8 @@ interface GarageViewProps {
   onDuplicateRobot: (design: RobotDesign) => void;
   onDeleteRobot: (id: string) => void;
   onBuyComponent: (def: ComponentDef) => void;
-  onBuySkin: (skin: SkinDef) => void;
   onEquipPartSkin: (partUid: string, skinId: string) => void;
+  onOpenCases: () => void;
   onTestFight: (design: RobotDesign) => void;
   onSaveBlueprint: (design: RobotDesign) => void;
   onToast: (msg: string, tone?: 'ok' | 'danger' | 'cyan') => void;
@@ -61,8 +61,8 @@ export function GarageView({
   onDuplicateRobot,
   onDeleteRobot,
   onBuyComponent,
-  onBuySkin,
   onEquipPartSkin,
+  onOpenCases,
   onTestFight,
   onSaveBlueprint,
   onToast
@@ -745,10 +745,9 @@ export function GarageView({
                                 <div className="font-display" style={{ fontSize: 11, fontWeight: 700, color: m.color }}>{sk.name}</div>
                                 <button
                                   className="mf-btn mf-btn-sm mf-btn-cyan"
-                                  disabled={profile.credits < sk.price}
-                                  onClick={() => onBuySkin(sk)}
+                                  onClick={onOpenCases}
                                 >
-                                  Buy {sk.price} CR
+                                  Roll in Cases
                                 </button>
                               </div>
                             );

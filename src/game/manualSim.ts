@@ -73,6 +73,7 @@ export interface CombatEvent {
   radius?: number;
   text?: string;
   actorId?: string;
+  attackerId?: string;
   // Structured event data for physics-based animation & VFX
   partUid?: string;
   componentId?: string;
@@ -999,7 +1000,7 @@ function applyManualControl(
   if (!a.alive) return;
 
   a.facing = input.yaw;
-  a.aimPitch = clamp(input.pitch, -0.55, 0.55);
+  a.aimPitch = clamp(input.pitch, -1.42, 1.42);
 
   const forwardX = Math.sin(a.facing);
   const forwardZ = Math.cos(a.facing);
@@ -1598,16 +1599,17 @@ export function applyDamage(
     });
   }
 
-  events.push({
-    kind: 'hit',
-    actorId: target.id,
-    x: meta?.hitX ?? target.x,
-    y: meta?.hitY ?? target.y + 2.4,
-    z: meta?.hitZ ?? target.z,
-    color,
-    text: `${Math.round(dmg)}`,
-    shielded: shieldedHit
-  });
+    events.push({
+      kind: 'hit',
+      actorId: target.id,
+      attackerId: attacker?.id,
+      x: meta?.hitX ?? target.x,
+      y: meta?.hitY ?? target.y + 2.4,
+      z: meta?.hitZ ?? target.z,
+      color,
+      text: `${Math.round(dmg)}`,
+      shielded: shieldedHit
+    });
 
   if (target.hp <= 0) {
     target.alive = false;

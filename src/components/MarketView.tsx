@@ -17,7 +17,6 @@ interface MarketViewProps {
   activeRobot: RobotDesign;
   onBuyComponent: (def: ComponentDef) => void;
   onEquipComponent: (def: ComponentDef) => void;
-  onBuySkin: (skin: SkinDef) => void;
   onEquipSkin: (skin: SkinDef) => void;
   onOpenCrates: (crateId: CrateTier, count: 1 | 5 | 10) => CrateRollOutcome[] | null;
 }
@@ -27,7 +26,6 @@ export function MarketView({
   activeRobot,
   onBuyComponent,
   onEquipComponent,
-  onBuySkin,
   onEquipSkin,
   onOpenCrates
 }: MarketViewProps) {
@@ -184,8 +182,8 @@ export function MarketView({
                         compatibleWithActive={equippedSet.has(skin.componentId)}
                         credits={profile.credits}
                         onPreview={setPreviewSkin}
-                        onBuy={onBuySkin}
                         onEquip={onEquipSkin}
+                        onOpenCases={() => setTab('crates')}
                       />
                     );
                   })}
@@ -232,8 +230,8 @@ export function MarketView({
                       compatibleWithActive={equippedSet.has(skin.componentId)}
                       credits={profile.credits}
                       onPreview={setPreviewSkin}
-                      onBuy={onBuySkin}
                       onEquip={onEquipSkin}
+                      onOpenCases={() => setTab('crates')}
                     />
                   ))}
                 </div>
@@ -513,8 +511,8 @@ export function MarketView({
                     {isEq ? 'Equipped' : equippedSet.has(previewSkin.componentId) ? 'Equip on Active Mech' : `Equip ${comp.name} First`}
                   </button>
                 ) : (
-                  <button className="mf-btn mf-btn-cyan" disabled={profile.credits < previewSkin.price} onClick={() => { onBuySkin(previewSkin); setPreviewSkin(null); }}>
-                    Buy ({previewSkin.price} CR)
+                  <button className="mf-btn mf-btn-cyan" onClick={() => { setPreviewSkin(null); setTab('crates'); }}>
+                    <Package size={13} /> Roll in Supply Cases
                   </button>
                 )}
               </div>

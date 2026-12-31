@@ -2,20 +2,20 @@ import { useMemo, useState } from 'react';
 import { CATEGORIES, getComponent } from '../game/catalog';
 import { COSMETIC_RARITY_META, COSMETIC_RARITY_ORDER, SKINS } from '../game/skins';
 import type { ComponentCategory, CosmeticRarity, PlayerProfile, RobotDesign, SkinDef } from '../game/types';
-import { Lock, Palette, Search, ShoppingCart, Sparkles, X } from 'lucide-react';
+import { Package, Palette, Search, Sparkles, X } from 'lucide-react';
 import { RobotViewport } from './RobotViewport';
 import { SkinCard } from './SkinPreview';
 
 export function SkinCollectionView({
   profile,
   activeRobot,
-  onBuySkin,
-  onEquipSkin
+  onEquipSkin,
+  onOpenCases
 }: {
   profile: PlayerProfile;
   activeRobot: RobotDesign;
-  onBuySkin: (skin: SkinDef) => void;
   onEquipSkin: (skin: SkinDef) => void;
+  onOpenCases: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [rarityFilter, setRarityFilter] = useState<CosmeticRarity | 'all'>('all');
@@ -144,8 +144,8 @@ export function SkinCollectionView({
               compatibleWithActive={equippedCompIds.has(skin.componentId)}
               credits={profile.credits}
               onPreview={setPreviewSkin}
-              onBuy={onBuySkin}
               onEquip={onEquipSkin}
+              onOpenCases={onOpenCases}
             />
           ))}
         </div>
@@ -205,11 +205,9 @@ export function SkinCollectionView({
                 ) : (
                   <button
                     className="mf-btn mf-btn-cyan"
-                    disabled={profile.credits < previewSkin.price}
-                    onClick={() => { onBuySkin(previewSkin); setPreviewSkin(null); }}
+                    onClick={() => { setPreviewSkin(null); onOpenCases(); }}
                   >
-                    {profile.credits >= previewSkin.price ? <ShoppingCart size={13} /> : <Lock size={13} />}
-                    Purchase ({previewSkin.price} CR)
+                    <Package size={13} /> Roll in Supply Cases
                   </button>
                 )}
               </div>

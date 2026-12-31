@@ -325,7 +325,7 @@ export function ProfileView({
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <span className="mf-badge mf-tag-ok"><ShieldCheck size={12} /> AES-GCM-256 ENCRYPTED LOCAL</span>
+          <span className="mf-badge mf-tag-ok"><ShieldCheck size={12} /> ENCRYPTED LOCAL PROFILE</span>
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{getLocalRankLabel(profile.localRating)}</div>
         </div>
       </div>
@@ -348,7 +348,7 @@ export function ProfileView({
         {/* Encrypted Backup / Recovery */}
         <div className="mf-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="font-display" style={{ fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <KeyRound size={17} color="#e69d1e" /> Encrypted Recovery Backup (PBKDF2 + AES-GCM)
+            <KeyRound size={17} color="#e69d1e" /> Encrypted Recovery Backup
           </div>
           <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
             Local encryption protects saved data against casual exposure, not device owners modifying browser storage. Clearing browser data deletes local progress unless you export a backup.
@@ -380,7 +380,7 @@ export function ProfileView({
 
           <div className="mf-surface" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div className="mf-section-label" style={{ fontSize: 10 }}>Restore From Backup</div>
-            <textarea className="mf-input font-mono" style={{ height: 74, fontSize: 10 }} placeholder="Paste MECHFORGE_ENCRYPTED_BACKUP_V1 JSON..." value={importIn} onChange={(e) => setImportIn(e.target.value)} />
+            <textarea className="mf-input font-mono" style={{ height: 74, fontSize: 10 }} placeholder="Paste your saved encrypted backup JSON..." value={importIn} onChange={(e) => setImportIn(e.target.value)} />
             <div style={{ display: 'flex', gap: 6 }}>
               <input type="password" className="mf-input" placeholder="Recovery passphrase" value={importPass} onChange={(e) => setImportPass(e.target.value)} />
               <button

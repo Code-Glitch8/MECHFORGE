@@ -478,7 +478,7 @@ export class AuthoritativeMatch {
       forward: clamp(Number(inp.forward) || 0, -1, 1),
       strafe: clamp(Number(inp.strafe) || 0, -1, 1),
       yaw: Number.isFinite(Number(inp.yaw)) ? Number(inp.yaw) : a.facing,
-      pitch: clamp(Number(inp.pitch) || 0, -0.55, 0.55),
+      pitch: clamp(Number(inp.pitch) || 0, -1.42, 1.42),
       firePrimary: Boolean(inp.firePrimary),
       fireSecondary: Boolean(inp.fireSecondary),
       jump: Boolean(inp.jump),
@@ -1057,7 +1057,7 @@ export class AuthoritativeMatch {
       if (Math.abs(imp) >= 12.5) target.staggerTimer = Math.max(target.staggerTimer, 0.34);
       this.events.push({ kind: 'knockback', actorId: target.id, x: meta.hitX ?? target.x, y: meta.hitY ?? target.y + 2.6, z: meta.hitZ ?? target.z, dirX: meta.dirX, dirZ: meta.dirZ, strength: Math.abs(imp), heavy: Math.abs(imp) >= 12.5, shielded: shieldedHit, color });
     }
-    this.events.push({ kind: 'hit', actorId: target.id, x: meta?.hitX ?? target.x, y: meta?.hitY ?? target.y + 2.4, z: meta?.hitZ ?? target.z, color, text: `${Math.round(dmg)}`, shielded: shieldedHit });
+    this.events.push({ kind: 'hit', actorId: target.id, attackerId: attacker?.id ?? null, x: meta?.hitX ?? target.x, y: meta?.hitY ?? target.y + 2.4, z: meta?.hitZ ?? target.z, color, text: `${Math.round(dmg)}`, shielded: shieldedHit });
     if (target.hp <= 0) {
       target.alive = false;
       this.elimOrder.push(target.id);
@@ -1142,7 +1142,7 @@ export class AuthoritativeMatch {
       })),
       projectiles: this.projectiles.map((p) => ({
         id: p.id, ownerId: p.ownerId, kind: p.kind, color: p.color,
-        x: p.x, y: p.y, z: p.z
+        x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, vz: p.vz
       })),
       fields: this.fields,
       events

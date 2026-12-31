@@ -20,7 +20,9 @@ import { computeRobotStats, ensureAbilitySlots, formatKeyCode } from '../game/st
 import { buildRealisticEnvironment } from '../game/textures';
 import { CombatVfxSystem } from '../game/vfxSystem';
 import type { ArenaId, GameSettings, LimbRuntimeState, MatchMode, MatchStanding, PartDamageState, PartRuntimeState, RobotDesign } from '../game/types';
-import { Crosshair, Pause, Play, RotateCcw, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
+import { Crosshair, Eye, Home, Pause, Play, RotateCcw, Settings, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
+import { AbilityCircle, getAbilityIcon } from './AbilityCircle';
+import { ArenaMinimap } from './ArenaMinimap';
 import { RobotViewport } from './RobotViewport';
 
 export interface OnlineMatchSession {
@@ -40,9 +42,11 @@ interface ManualArenaViewProps {
   playerName: string;
   settings: GameSettings;
   online?: OnlineMatchSession | null;
+  onUpdateSettings?: (patch: Partial<GameSettings>) => void;
   onFinished: (matchId: string, standings: MatchStanding[], credits: number, ratingDelta: number, duration: number) => void;
   onExit: () => void;
   onOpenGarage: () => void;
+  onOpenMainMenu?: () => void;
 }
 
 interface HudActorRow {
@@ -57,6 +61,16 @@ interface HudActorRow {
   x: number;
   z: number;
   stealth?: boolean;
+}
+
+interface DamagePopup {
+  id: number;
+  dmg: number;
+  comboCount: number;
+  comboTotal: number;
+  color: string;
+  shielded?: boolean;
+  createdAt: number;
 }
 
 interface HudData {
@@ -83,6 +97,7 @@ interface HudData {
   facing: number;
   radarActive: boolean;
   hitMarker: boolean;
+  hazardStates: Record<string, string>;
   actors: HudActorRow[];
   feed: string[];
   spreadPx: number;
@@ -98,6 +113,7 @@ interface HudData {
   legsDestroyedCount: number;
   movementDisabled: boolean;
   alertBanner: { text: string; color: string } | null;
+  dmgPopups: DamagePopup[];
 }
 
 export function ManualArenaView({
@@ -108,9 +124,11 @@ export function ManualArenaView({
   playerName,
   settings,
   online,
+  onUpdateSettings,
   onFinished,
   onExit,
-  onOpenGarage
+  onOpenGarage,
+  onOpenMainMenu
 }: ManualArenaViewProps) {
   const generatedIdRef = useRef<string>(`prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
   const effectiveMatchId = online?.matchId ?? propMatchId ?? generatedIdRef.current;
@@ -140,8 +158,15 @@ export function ManualArenaView({
   const netEventsRef = useRef<any[]>([]);
   const feedRef = useRef<string[]>([]);
   const hitMarkerRef = useRef(0);
+  const cameraModeRef = useRef<'third_person' | 'first_person'>('third_person');
+  const dmgPopupsRef = useRef<DamagePopup[]>([]);
+  const comboRef = useRef<{ total: number; count: number; lastAt: number; seq: number }>({ total: 0, count: 0, lastAt: 0, seq: 0 });
+  const prevAirborneRef = useRef(false);
 
   const [paused, setPaused] = useState(false);
+  const [pauseTab, setPauseTab] = useState<'menu' | 'settings'>('menu');
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [cameraMode, setCameraMode] = useState<'third_person' | 'first_person'>('third_person');
   const [hud, setHud] = useState<HudData | null>(null);
   const [results, setResults] = useState<{
     matchId: string;
@@ -201,13 +226,25 @@ export function ManualArenaView({
   };
 
   useEffect(() => { pausedRef.current = paused; }, [paused]);
+  useEffect(() => { cameraModeRef.current = cameraMode; }, [cameraMode]);
 
   // Listen to keyboard & mouse controls (disabled immediately once match finishes!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (lifecycleRef.current !== 'IN_PROGRESS') return;
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        setShowLeaderboard((prev) => !prev);
+        return;
+      }
+      if (e.code === 'KeyV' && !pausedRef.current) {
+        setCameraMode((prev) => (prev === 'third_person' ? 'first_person' : 'third_person'));
+        return;
+      }
       if (e.code === 'Escape') {
         if (document.pointerLockElement) document.exitPointerLock();
+        setShowLeaderboard(false);
+        setPauseTab('menu');
         setPaused((p) => !p);
         return;
       }
@@ -236,14 +273,14 @@ export function ManualArenaView({
       const ySign = settings.invertY ? -1 : 1;
       if (document.pointerLockElement) {
         aimRef.current.yaw -= e.movementX * sens;
-        aimRef.current.pitch = Math.max(-0.5, Math.min(0.45, aimRef.current.pitch - e.movementY * sens * ySign));
+        aimRef.current.pitch = Math.max(-1.42, Math.min(1.42, aimRef.current.pitch - e.movementY * sens * ySign));
       } else if (aimRef.current.dragging) {
         const dx = e.clientX - aimRef.current.lastX;
         const dy = e.clientY - aimRef.current.lastY;
         aimRef.current.lastX = e.clientX;
         aimRef.current.lastY = e.clientY;
         aimRef.current.yaw -= dx * sens * 1.4;
-        aimRef.current.pitch = Math.max(-0.5, Math.min(0.45, aimRef.current.pitch - dy * sens * ySign));
+        aimRef.current.pitch = Math.max(-1.42, Math.min(1.42, aimRef.current.pitch - dy * sens * ySign));
       }
     };
     const onCtx = (e: MouseEvent) => e.preventDefault();
@@ -408,7 +445,7 @@ export function ManualArenaView({
       } else if (ev.kind === 'land') {
         const rig = ev.actorId ? rigs.get(ev.actorId) : undefined;
         if (rig) triggerRigLand(rig, ev.impactVy ?? 10);
-        if (!settings.reducedEffects) vfx.spawnRing(ev.x, Math.max(0.12, ev.y + 0.08), ev.z, '#d0dce8', 0.6, 3.0, 0.34, false);
+        if (!settings.reducedEffects) vfx.spawnLandingBurst(ev.x, ev.y, ev.z, arena.surfaceType, ev.impactVy ?? 10);
       } else if (ev.kind === 'ram') {
         soundEngine.hammer();
         shake = Math.max(shake, 0.26);
@@ -447,10 +484,36 @@ export function ManualArenaView({
       } else if (ev.kind === 'hit') {
         hitMarkerRef.current = 0.16;
         soundEngine.hit();
-        vfx.spawnImpact(ev.x, ev.y, ev.z, ev.shielded ? '#68e8ff' : (ev.color || '#ffb83d'), arena.surfaceType, settings.reducedEffects ? 3 : 8);
+        vfx.spawnImpact(ev.x, ev.y, ev.z, ev.shielded ? '#68e8ff' : (ev.color || '#ffb83d'), arena.surfaceType, settings.reducedEffects ? 4 : 10);
+        const dmgVal = Number(ev.text);
+        const dealtByMe = ev.attackerId === myId || (!ev.attackerId && ev.actorId !== myId && mode === 'practice');
+        if (dealtByMe && Number.isFinite(dmgVal) && dmgVal > 0) {
+          const tNow = performance.now();
+          if (tNow - comboRef.current.lastAt < 2400) {
+            comboRef.current.count += 1;
+            comboRef.current.total += Math.round(dmgVal);
+          } else {
+            comboRef.current.count = 1;
+            comboRef.current.total = Math.round(dmgVal);
+          }
+          comboRef.current.lastAt = tNow;
+          comboRef.current.seq += 1;
+          dmgPopupsRef.current = [
+            {
+              id: comboRef.current.seq,
+              dmg: Math.round(dmgVal),
+              comboCount: comboRef.current.count,
+              comboTotal: comboRef.current.total,
+              color: ev.shielded ? '#68e8ff' : '#ffb83d',
+              shielded: Boolean(ev.shielded),
+              createdAt: tNow
+            },
+            ...dmgPopupsRef.current
+          ].slice(0, 6);
+        }
       } else if (ev.kind === 'muzzle') {
         soundEngine.pulse();
-        vfx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.color || '#ffb83d', 1.0);
+        vfx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.color || '#ffb83d', 1.0, Math.sin(aimRef.current.yaw), Math.sin(aimRef.current.pitch), Math.cos(aimRef.current.yaw));
       } else if (ev.kind === 'special') {
         soundEngine.special();
         if (ev.text) pushFeed(`ABILITY: ${ev.text}`);
@@ -475,8 +538,8 @@ export function ManualArenaView({
       // Arrow keys also rotate camera smoothly for accessibility / non-mouse play
       if (k.has('ArrowLeft')) aimRef.current.yaw += 2.2 * dt;
       if (k.has('ArrowRight')) aimRef.current.yaw -= 2.2 * dt;
-      if (k.has('ArrowUp')) aimRef.current.pitch = Math.min(0.45, aimRef.current.pitch + 1.0 * dt);
-      if (k.has('ArrowDown')) aimRef.current.pitch = Math.max(-0.5, aimRef.current.pitch - 1.0 * dt);
+      if (k.has('ArrowUp')) aimRef.current.pitch = Math.min(1.42, aimRef.current.pitch + 1.45 * dt);
+      if (k.has('ArrowDown')) aimRef.current.pitch = Math.max(-1.42, aimRef.current.pitch - 1.45 * dt);
 
       let fwd = (k.has(kb.forward) ? 1 : 0) - (k.has(kb.backward) ? 1 : 0);
       let str = (k.has(kb.left) ? 1 : 0) - (k.has(kb.right) ? 1 : 0);
@@ -767,37 +830,82 @@ export function ManualArenaView({
         if (!liveF.has(id)) { scene.remove(mesh); disposeObject(mesh); fieldMeshes.delete(id); }
       }
 
+      // Emit realistic continuous rocket/cryo/energy projectile trails!
+      if (!settings.reducedEffects && projList.length > 0) {
+        vfx.emitProjectileTrails(projList, dt);
+      }
+
+      // Emit realistic jump dust/flame burst when local mech lifts off the ground!
+      if (myActor) {
+        const nowAir = Boolean(myActor.wasAirborne || (myActor.vy ?? 0) > 2.2);
+        if (!prevAirborneRef.current && nowAir && (myActor.vy ?? 0) > 2.5 && !settings.reducedEffects) {
+          vfx.spawnJumpBurst(myActor.x, myActor.y, myActor.z, arena.surfaceType);
+        }
+        prevAirborneRef.current = nowAir;
+      }
+
       // Update pooled Combat VFX
       vfx.update(dt);
 
-      // Collision-aware Third-Person Chase Camera framed for ~4.9m tall humanoid mechs
+      // Wide-Pitch Third-Person Orbit OR True First-Person Cockpit Camera (see torso/arms/legs when looking down!)
       if (myActor) {
         const yaw = aimRef.current.yaw;
         const pitch = aimRef.current.pitch;
-        const backDist = 14.5;
-        const desired = new THREE.Vector3(
-          myActor.x - Math.sin(yaw) * backDist * Math.cos(pitch),
-          Math.max(2.6, myActor.y + 6.4 - Math.sin(pitch) * 7.5),
-          myActor.z - Math.cos(yaw) * backDist * Math.cos(pitch)
-        );
-        // Clamp inside outer wall radius so camera never clips behind walls
-        const dr = Math.hypot(desired.x, desired.z);
-        if (!arena.ringOut && dr > arena.radius - 1.5) {
-          desired.x = (desired.x / dr) * (arena.radius - 1.5);
-          desired.z = (desired.z / dr) * (arena.radius - 1.5);
+        const myRig = rigs.get(myId);
+        const isFP = cameraModeRef.current === 'first_person';
+        if (myRig?.headGroup) myRig.headGroup.visible = !isFP;
+        const fpDef = myRig?.mountGroups.get('defence');
+        const fpSpc = myRig?.mountGroups.get('special');
+        if (fpDef && lifecycleRef.current === 'IN_PROGRESS') fpDef.visible = !isFP && !(myActor.partStates && Object.values(myActor.partStates as Record<string, PartRuntimeState>).some((p) => p.slotRole === 'defence' && p.destroyed));
+        if (fpSpc && lifecycleRef.current === 'IN_PROGRESS') fpSpc.visible = !isFP && !(myActor.partStates && Object.values(myActor.partStates as Record<string, PartRuntimeState>).some((p) => p.slotRole === 'special' && p.destroyed));
+
+        const lookDirX = Math.sin(yaw) * Math.cos(pitch);
+        const lookDirY = Math.sin(pitch);
+        const lookDirZ = Math.cos(yaw) * Math.cos(pitch);
+
+        if (isFP) {
+          const spdFp = Math.hypot(myActor.vx || 0, myActor.vz || 0);
+          const bob = spdFp > 1.2 && !myActor.wasAirborne ? Math.sin(elapsed * 8.5) * 0.09 : 0;
+          // Push eye cleanly ahead of torso chest plane so pitching down shows arms, chest & legs unobstructed!
+          const fwdOff = pitch < -0.35 ? 1.12 : 0.72;
+          const eye = new THREE.Vector3(
+            myActor.x + Math.sin(yaw) * fwdOff,
+            myActor.y + 4.46 + bob,
+            myActor.z + Math.cos(yaw) * fwdOff
+          );
+          if (shake > 0.01) {
+            eye.x += (Math.random() - 0.5) * shake * 0.5;
+            eye.y += (Math.random() - 0.5) * shake * 0.5;
+            shake *= 0.84;
+          }
+          camera.position.copy(eye);
+          camera.lookAt(eye.x + lookDirX * 26, eye.y + lookDirY * 26, eye.z + lookDirZ * 26);
+        } else {
+          const backDist = 14.5;
+          const horiz = Math.cos(pitch) * backDist;
+          const pivotY = myActor.y + 3.2;
+          const desired = new THREE.Vector3(
+            myActor.x - Math.sin(yaw) * horiz,
+            Math.max((arena.pitFloorY ?? 0) + 0.85, pivotY + 2.4 - Math.sin(pitch) * 12.2),
+            myActor.z - Math.cos(yaw) * horiz
+          );
+          const dr = Math.hypot(desired.x, desired.z);
+          if (!arena.ringOut && dr > arena.radius - 1.5) {
+            desired.x = (desired.x / dr) * (arena.radius - 1.5);
+            desired.z = (desired.z / dr) * (arena.radius - 1.5);
+          }
+          if (shake > 0.01) {
+            desired.x += (Math.random() - 0.5) * shake;
+            desired.y += (Math.random() - 0.5) * shake * 0.6;
+            shake *= 0.84;
+          }
+          camera.position.lerp(desired, 0.28);
+          camera.lookAt(
+            myActor.x + lookDirX * 18,
+            pivotY + lookDirY * 18,
+            myActor.z + lookDirZ * 18
+          );
         }
-        if (shake > 0.01) {
-          desired.x += (Math.random() - 0.5) * shake;
-          desired.y += (Math.random() - 0.5) * shake * 0.6;
-          shake *= 0.84;
-        }
-        camera.position.lerp(desired, 0.24);
-        const lookAt = new THREE.Vector3(
-          myActor.x + Math.sin(yaw) * 16,
-          myActor.y + 3.2 + Math.sin(pitch) * 11,
-          myActor.z + Math.cos(yaw) * 16
-        );
-        camera.lookAt(lookAt);
       }
 
       renderer.render(scene, camera);
@@ -806,6 +914,8 @@ export function ManualArenaView({
       if (hudTimer >= 0.06 && myActor) {
         hudTimer = 0;
         const spd = Math.hypot(myActor.vx || 0, myActor.vz || 0);
+        const tNow = performance.now();
+        dmgPopupsRef.current = dmgPopupsRef.current.filter((d) => tNow - d.createdAt < 2150);
         setHud({
           elapsed,
           maxDuration,
@@ -830,6 +940,7 @@ export function ManualArenaView({
           facing: myActor.facing,
           radarActive: (myActor.hasRadarLive ?? myActor.hasRadar ?? stats.hasRadar) || myActor.radarScanTimer > 0 || myActor.radarScan,
           hitMarker: hitMarkerRef.current > 0,
+          hazardStates: { ...hazardStates },
           actors: allActors.map((a) => ({
             id: a.id, name: a.name, color: a.color, hp: a.hp, maxHp: a.maxHp,
             alive: a.alive !== false, kills: a.kills || 0, damageDealt: Math.round(a.damageDealt || 0),
@@ -848,7 +959,8 @@ export function ManualArenaView({
           ramCd: myActor.ramCd ?? 0,
           legsDestroyedCount: myActor.legsDestroyedCount ?? 0,
           movementDisabled: Boolean(myActor.movementDisabled),
-          alertBanner: alertBannerRef ? { text: alertBannerRef.text, color: alertBannerRef.color } : null
+          alertBanner: alertBannerRef ? { text: alertBannerRef.text, color: alertBannerRef.color } : null,
+          dmgPopups: [...dmgPopupsRef.current]
         });
       }
     };
@@ -953,45 +1065,58 @@ export function ManualArenaView({
             <div style={{ fontSize: 10, color: arena.accentColor }}>{arena.name}</div>
           </div>
 
-          {/* Right: Radar Minimap (only when sensor equipped!) */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
-            {hud.radarActive && (
-              <div
-                className="mf-panel"
-                style={{ width: 116, height: 116, borderRadius: '50%', position: 'relative', overflow: 'hidden', border: '1px solid rgba(56,189,248,0.4)' }}
-              >
-                <div style={{ position: 'absolute', inset: '25%', borderRadius: '50%', border: '1px dashed rgba(56,189,248,0.22)' }} />
-                {hud.actors.map((a) => {
-                  if (!a.alive || (a.id !== myId && a.stealth)) return null;
-                  const rx = 50 + (a.x / arena.radius) * 44;
-                  const rz = 50 + (a.z / arena.radius) * 44;
-                  return (
-                    <div
-                      key={a.id}
-                      style={{
-                        position: 'absolute',
-                        left: `${rx}%`,
-                        top: `${rz}%`,
-                        width: a.id === myId ? 8 : 6,
-                        height: a.id === myId ? 8 : 6,
-                        borderRadius: '50%',
-                        background: a.id === myId ? '#fff' : a.color,
-                        transform: 'translate(-50%,-50%)'
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            )}
+          {/* Right: Actual Top-Down Arena Minimap + Practice Controls + Combo Damage Circles */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 24, alignItems: 'flex-end' }}>
+            <ArenaMinimap
+              arena={arena}
+              actors={hud.actors}
+              myId={myId}
+              myFacing={hud.facing}
+              hazardStates={hud.hazardStates}
+              radarActive={hud.radarActive}
+              time={hud.elapsed}
+              size={148}
+            />
             {mode === 'practice' && (
               <div style={{ display: 'flex', gap: 6, pointerEvents: 'auto' }}>
-                <div className="mf-stat-chip" style={{ color: '#ffb83d', background: 'rgba(15, 22, 33, 0.9)' }}>DMG {hud.practiceDmg}</div>
                 <button className="mf-btn mf-btn-sm" style={{ background: 'rgba(18, 26, 38, 0.92)' }} onClick={(e) => { e.stopPropagation(); practiceSimRef.current?.resetPractice(); }}>
                   <RotateCcw size={12} /> Reset
                 </button>
-                <button className="mf-btn mf-btn-sm mf-btn-danger" style={{ background: 'rgba(84, 24, 28, 0.94)' }} onClick={(e) => { e.stopPropagation(); onExit(); }}>
-                  <X size={12} /> Exit
-                </button>
+              </div>
+            )}
+            {/* Right-Side Fading Combo Damage Popup Circles */}
+            {hud.dmgPopups.length > 0 && !results && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end', marginTop: 4, pointerEvents: 'none' }}>
+                {hud.dmgPopups.map((dp, idx) => (
+                  <div
+                    key={dp.id}
+                    className="mf-dmg-circle"
+                    style={{
+                      width: idx === 0 && dp.comboCount > 1 ? 66 : 48,
+                      height: idx === 0 && dp.comboCount > 1 ? 66 : 48,
+                      borderRadius: '50%',
+                      border: `2px solid ${dp.color}`,
+                      background: dp.shielded
+                        ? 'radial-gradient(circle, rgba(56,189,248,0.38) 0%, rgba(12,24,42,0.92) 76%)'
+                        : 'radial-gradient(circle, rgba(255,184,61,0.38) 0%, rgba(30,18,12,0.92) 76%)',
+                      boxShadow: `0 0 18px ${dp.color}66`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      lineHeight: 1
+                    }}
+                  >
+                    <span className="font-mono" style={{ fontSize: idx === 0 && dp.comboCount > 1 ? 15 : 13, fontWeight: 700, color: '#fff' }}>
+                      {idx === 0 && dp.comboCount > 1 ? dp.comboTotal : `+${dp.dmg}`}
+                    </span>
+                    {dp.comboCount > 1 && (
+                      <span className="font-display" style={{ fontSize: 8, fontWeight: 700, color: dp.color, marginTop: 1 }}>
+                        ×{dp.comboCount}
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -1110,86 +1235,197 @@ export function ManualArenaView({
             </div>
           </div>
 
-          {/* ONLY Installed Weapons & Assigned Abilities — live disabled/emergency state! */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'stretch', maxWidth: 'calc(100% - 420px)' }}>
+          {/* Circular Weapons & Abilities with Radial Cooldown Timers & Hover Names! */}
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'nowrap', justifyContent: 'center', alignItems: 'flex-end' }}>
             {primaryPart && (() => {
               const pState = hud.partStates[primaryPart.uid];
               const pDead = Boolean(pState?.destroyed || pState?.disabled);
               const ramMode = !hud.hasAnyWeapon;
               return (
-                <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 122, opacity: pDead && !ramMode ? 0.52 : 1, borderBottom: `2px solid ${ramMode ? '#ff8e38' : pDead ? '#556070' : hud.primaryCd > 0.05 ? '#6f8096' : '#ffb83d'}` }}>
-                  <div className="font-mono" style={{ fontSize: 9, color: ramMode ? '#ff8e38' : pDead ? '#9aa5b5' : '#ffb83d', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.primary)} / J</div>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{ramMode ? 'EMERG. RAM' : 'Primary'}</div>
-                  <div className="font-mono" style={{ fontSize: 9.5, color: ramMode ? '#ffb870' : pDead ? '#e85252' : 'var(--text-muted)' }}>
-                    {ramMode ? (hud.ramCd > 0.05 ? `${hud.ramCd.toFixed(1)}s` : 'READY') : pDead ? 'OFFLINE' : hud.primaryCd > 0.05 ? `${hud.primaryCd.toFixed(1)}s` : 'READY'}
-                  </div>
-                </div>
+                <AbilityCircle
+                  name={ramMode ? 'Emergency Ram' : (pState?.label ?? 'Primary Weapon')}
+                  subtitle={ramMode ? 'THRUSTER CHARGE' : 'PRIMARY FIRE'}
+                  keyLabel={formatKeyCode(kb.primary)}
+                  color={ramMode ? '#ff8e38' : '#ffb83d'}
+                  icon={getAbilityIcon(undefined, !ramMode, ramMode)}
+                  cd={ramMode ? hud.ramCd : hud.primaryCd}
+                  maxCd={ramMode ? 2.6 : hud.primaryMaxCd}
+                  disabled={pDead && !ramMode}
+                  size={60}
+                />
               );
             })()}
             {secondaryPart && (() => {
               const sState = hud.partStates[secondaryPart.uid];
               const sDead = Boolean(sState?.destroyed || sState?.disabled);
               return (
-                <div className="mf-panel" style={{ padding: '6px 9px', minWidth: 74, flex: '1 1 0', maxWidth: 112, opacity: sDead ? 0.52 : 1, borderBottom: `2px solid ${sDead ? '#556070' : hud.secondaryCd > 0.05 ? '#6f8096' : '#38bdf8'}` }}>
-                  <div className="font-mono" style={{ fontSize: 9, color: sDead ? '#9aa5b5' : '#8cd8f5', whiteSpace: 'nowrap' }}>{formatKeyCode(kb.secondary)} / K</div>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>Secondary</div>
-                  <div className="font-mono" style={{ fontSize: 9.5, color: sDead ? '#e85252' : 'var(--text-muted)' }}>{sDead ? 'OFFLINE' : hud.secondaryCd > 0.05 ? `${hud.secondaryCd.toFixed(1)}s` : 'READY'}</div>
-                </div>
+                <AbilityCircle
+                  name={sState?.label ?? 'Secondary Weapon'}
+                  subtitle="SECONDARY FIRE"
+                  keyLabel={formatKeyCode(kb.secondary)}
+                  color="#38bdf8"
+                  icon={getAbilityIcon(undefined, true, false)}
+                  cd={hud.secondaryCd}
+                  maxCd={hud.secondaryMaxCd}
+                  disabled={sDead}
+                  size={60}
+                />
               );
             })()}
             {equippedAbilities.map((ab, idx) => {
               if (!ab) return null;
               const cd = hud.abilityCds[idx] ?? 0;
+              const maxCd = hud.abilityMaxCds[idx] ?? ab.cooldown ?? 8;
               const enabled = hud.abilityEnabled[idx] !== false;
               const keyCode = [kb.ability1, kb.ability2, kb.ability3, kb.ability4][idx];
               const enoughEn = hud.energy >= ab.energyCost * stats.modifiers.abilityEnergyMult;
               return (
-                <div
+                <AbilityCircle
                   key={ab.id}
-                  className="mf-panel"
-                  style={{
-                    padding: '6px 9px',
-                    minWidth: 88,
-                    flex: '1 1 auto',
-                    maxWidth: 136,
-                    opacity: !enabled ? 0.45 : cd > 0.05 || !enoughEn || hud.overheated ? 0.65 : 1,
-                    borderBottom: `2px solid ${!enabled ? '#556070' : cd > 0.05 ? '#6f8096' : ab.color}`
-                  }}
-                >
-                  <div className="font-mono" style={{ fontSize: 9, color: !enabled ? '#9aa5b5' : ab.color, whiteSpace: 'nowrap' }}>{formatKeyCode(keyCode)} ({idx + 1})</div>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' }}>{ab.name}</div>
-                  <div className="font-mono" style={{ fontSize: 9.5, color: !enabled ? '#e85252' : 'var(--text-muted)' }}>
-                    {!enabled ? 'OFFLINE' : cd > 0.05 ? `${cd.toFixed(1)}s` : !enoughEn ? 'LOW EN' : `${Math.round(ab.energyCost)} MW`}
-                  </div>
-                </div>
+                  name={ab.name}
+                  subtitle={`${Math.round(ab.energyCost)} MW • ${ab.cooldown}s CD`}
+                  keyLabel={formatKeyCode(keyCode)}
+                  color={ab.color}
+                  icon={getAbilityIcon(ab.kind)}
+                  cd={cd}
+                  maxCd={maxCd}
+                  disabled={!enabled}
+                  lowEnergy={!enoughEn || hud.overheated}
+                  size={54}
+                />
               );
             })}
           </div>
 
-          <div className="mf-panel" style={{ padding: '7px 10px', fontSize: 10, color: 'var(--text-muted)', textAlign: 'right' }}>
-            <div>WASD Move • Drag/Lock Mouse Aim</div>
-            <div>{formatKeyCode(kb.jump)} Jump/Lift • {formatKeyCode(kb.boost)} Boost • ESC Pause</div>
+          <div className="mf-panel" style={{ padding: '7px 11px', fontSize: 10, color: 'var(--text-muted)', textAlign: 'right' }}>
+            <div>WASD Move • Drag/Lock Aim • <b style={{ color: '#8cd8f5' }}>V</b> {cameraMode === 'first_person' ? '3rd-Person' : '1st-Person'}</div>
+            <div><b style={{ color: '#ffb83d' }}>TAB</b> Leaderboard • {formatKeyCode(kb.jump)} Jump • <b style={{ color: '#ffb83d' }}>ESC</b> Menu</div>
           </div>
         </div>
       )}
 
-      {/* Pause Modal */}
+      {/* Toggleable TAB Leaderboard Overlay */}
+      {showLeaderboard && hud && !paused && !results && (
+        <div
+          className="mf-modal-backdrop"
+          style={{ background: 'rgba(5, 8, 14, 0.56)', pointerEvents: 'none', zIndex: 60 }}
+        >
+          <div className="mf-modal" style={{ maxWidth: 640, pointerEvents: 'auto', borderTop: '3px solid #38bdf8' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div>
+                <div className="mf-section-label" style={{ color: '#8cd8f5' }}>{arena.name} • {mode.replace('_', ' ').toUpperCase()}</div>
+                <h2 className="font-display" style={{ fontSize: 22, fontWeight: 700 }}>LIVE LEADERBOARD</h2>
+              </div>
+              <span className="mf-badge mf-rarity-rare">PRESS TAB TO CLOSE</span>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr style={{ textAlign: 'left', fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                  <th style={{ padding: '6px 8px' }}>#</th>
+                  <th style={{ padding: '6px 8px' }}>Pilot</th>
+                  <th style={{ padding: '6px 8px' }}>Status</th>
+                  <th style={{ padding: '6px 8px' }}>Kills</th>
+                  <th style={{ padding: '6px 8px' }}>Damage</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...hud.actors]
+                  .sort((a, b) => (a.alive !== b.alive ? (a.alive ? -1 : 1) : b.kills - a.kills || b.damageDealt - a.damageDealt))
+                  .map((a, idx) => (
+                    <tr key={a.id} style={{ borderTop: '1px solid var(--border-subtle)', background: a.id === myId ? 'rgba(255,184,61,0.08)' : undefined }}>
+                      <td className="font-mono" style={{ padding: '8px', color: idx === 0 ? '#ffb83d' : 'var(--text-muted)' }}>{idx + 1}</td>
+                      <td style={{ padding: '8px', fontWeight: 700, color: a.color }}>{a.name}{a.id === myId ? ' (YOU)' : ''}</td>
+                      <td className="font-mono" style={{ padding: '8px', fontSize: 11 }}>{a.alive ? `${Math.round(a.hp)} / ${Math.round(a.maxHp)} HP` : 'OUT'}</td>
+                      <td className="font-mono" style={{ padding: '8px' }}>{a.kills}</td>
+                      <td className="font-mono" style={{ padding: '8px', color: '#ffb83d' }}>{a.damageDealt}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Full Escape Menu (Replaces top navigation bar while inside a match!) */}
       {paused && !results && (
         <div className="mf-modal-backdrop" onClick={(e) => e.stopPropagation()}>
-          <div className="mf-modal" style={{ maxWidth: 420, textAlign: 'center' }}>
-            <Pause size={28} color="#ffb83d" style={{ marginBottom: 8 }} />
-            <h2 className="font-display" style={{ fontSize: 24, fontWeight: 700, marginBottom: 10 }}>PAUSED</h2>
-            <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 16 }}>
-              WASD: Move • Mouse (click/drag or arrows): Aim • LMB/J: Primary • RMB/K: Secondary • Space: Jump/Lift • Shift: Boost • Q/E/R/F (1–4): Abilities
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button className="mf-btn mf-btn-primary" onClick={() => setPaused(false)}>
-                <Play size={14} /> Resume Pilot Control
-              </button>
-              <button className="mf-btn mf-btn-danger" onClick={onExit}>
-                <X size={14} /> Leave Match
-              </button>
+          <div className="mf-modal" style={{ maxWidth: 480, borderTop: '3px solid #ffb83d' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {pauseTab === 'settings' ? <Settings size={22} color="#38bdf8" /> : <Pause size={22} color="#ffb83d" />}
+                <h2 className="font-display" style={{ fontSize: 22, fontWeight: 700 }}>
+                  {pauseTab === 'settings' ? 'MATCH SETTINGS' : 'MATCH MENU'}
+                </h2>
+              </div>
+              {pauseTab === 'settings' && (
+                <button className="mf-btn mf-btn-sm" onClick={() => setPauseTab('menu')}>Back</button>
+              )}
             </div>
+
+            {pauseTab === 'menu' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button className="mf-btn mf-btn-primary" onClick={() => setPaused(false)}>
+                  <Play size={14} /> Resume Match
+                </button>
+                <button
+                  className="mf-btn mf-btn-cyan"
+                  onClick={() => setCameraMode((prev) => (prev === 'third_person' ? 'first_person' : 'third_person'))}
+                >
+                  <Eye size={14} /> Camera: {cameraMode === 'first_person' ? 'First-Person (V)' : 'Third-Person (V)'}
+                </button>
+                <button className="mf-btn" onClick={() => setPauseTab('settings')}>
+                  <Settings size={14} /> Settings & Sensitivity
+                </button>
+                <button className="mf-btn" onClick={onOpenGarage}>
+                  <Wrench size={14} /> Garage
+                </button>
+                <button className="mf-btn" onClick={onOpenMainMenu ?? onExit}>
+                  <Home size={14} /> Main Menu
+                </button>
+                <button className="mf-btn mf-btn-danger" onClick={onExit}>
+                  <X size={14} /> Leave Game / Battle Hub
+                </button>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'center', marginTop: 6 }}>
+                  WASD Move • Mouse Aim (Full Vertical Look) • V Camera • TAB Leaderboard • LMB/RMB Weapons • Q/E/R/F Abilities
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Audio & SFX</span>
+                  <button className={`mf-btn mf-btn-sm ${settings.audioEnabled ? 'mf-btn-primary' : ''}`} onClick={() => onUpdateSettings?.({ audioEnabled: !settings.audioEnabled })}>
+                    {settings.audioEnabled ? 'ON' : 'MUTED'}
+                  </button>
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                    <span>SFX Volume</span><span className="font-mono">{Math.round(settings.sfxVolume * 100)}%</span>
+                  </div>
+                  <input type="range" className="mf-range" min={0} max={1} step={0.05} value={settings.sfxVolume} onChange={(e) => onUpdateSettings?.({ sfxVolume: Number(e.target.value) })} />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                    <span>Mouse Sensitivity</span><span className="font-mono">{settings.mouseSensitivity.toFixed(1)}×</span>
+                  </div>
+                  <input type="range" className="mf-range" min={0.4} max={2.5} step={0.1} value={settings.mouseSensitivity} onChange={(e) => onUpdateSettings?.({ mouseSensitivity: Number(e.target.value) })} />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label className="mf-section-label" style={{ display: 'block', marginBottom: 4 }}>Graphics</label>
+                    <select className="mf-select" value={settings.graphicsQuality} onChange={(e) => onUpdateSettings?.({ graphicsQuality: e.target.value as 'high' | 'medium' | 'low' })}>
+                      <option value="high">High</option>
+                      <option value="medium">Medium</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, justifyContent: 'flex-end' }}>
+                    <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={settings.invertY} onChange={(e) => onUpdateSettings?.({ invertY: e.target.checked })} /> Invert Y</label>
+                    <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={settings.reducedEffects} onChange={(e) => onUpdateSettings?.({ reducedEffects: e.target.checked })} /> Reduced FX</label>
+                  </div>
+                </div>
+                <button className="mf-btn mf-btn-primary" onClick={() => setPauseTab('menu')}>Save & Back</button>
+              </div>
+            )}
           </div>
         </div>
       )}

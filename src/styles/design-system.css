@@ -724,3 +724,18 @@ button:disabled {
     grid-template-columns: 1fr !important;
   }
 }
+
+/* =========================================================================
+   FADING COMBO DAMAGE POPUP CIRCLES (RIGHT SIDE)
+   ========================================================================= */
+@keyframes mfDmgPop {
+  0% { opacity: 0; transform: scale(0.55) translateX(18px); }
+  12% { opacity: 1; transform: scale(1.12) translateX(0); }
+  22% { opacity: 1; transform: scale(1.0) translateX(0); }
+  75% { opacity: 0.88; transform: scale(0.96) translateY(-10px); }
+  100% { opacity: 0; transform: scale(0.72) translateY(-28px); }
+}
+
+.mf-dmg-circle {
+  animation: mfDmgPop 2.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
