@@ -30,6 +30,8 @@ jobs:
 
       - name: Type-check and build production site
         run: bun run build
+        env:
+          VITE_MATCH_SERVER_URL: ${{ vars.VITE_MATCH_SERVER_URL || 'https://mechforge.onrender.com' }}
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
