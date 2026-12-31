@@ -253,6 +253,31 @@ export function sanitizeSummaryStats(raw) {
   };
 }
 
+export function sanitizePartSkinIds(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 24) break;
+    if (typeof k !== 'string' || typeof v !== 'string') continue;
+    const ck = k.slice(0, 72);
+    const cv = v.slice(0, 96);
+    if (/^[a-zA-Z0-9_-]+$/.test(ck) && /^[a-zA-Z0-9_-]+$/.test(cv)) {
+      out[ck] = cv;
+      count++;
+    }
+  }
+  return out;
+}
+
+export function sanitizeDesignCosmetics(design) {
+  if (!design || typeof design !== 'object') return design;
+  return {
+    ...design,
+    partSkinIds: sanitizePartSkinIds(design.partSkinIds)
+  };
+}
+
 export class AuthoritativeMatch {
   constructor({ id, mode, arenaId, durationSec, players }) {
     this.id = id;
@@ -446,6 +471,7 @@ export class AuthoritativeMatch {
   }
 
   setInput(playerId, inp) {
+    if (this.finished) return;
     const a = this.actors.find((x) => x.id === playerId);
     if (!a || !a.connected || !inp) return;
     a.input = {

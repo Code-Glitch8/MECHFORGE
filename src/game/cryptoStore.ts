@@ -12,6 +12,8 @@
 
 import { STARTER_UNLOCKED_IDS } from './catalog';
 import { STARTER_ROBOTS } from './presets';
+import { CURRENT_PROFILE_VERSION, migrateProfile } from './profileMigrations';
+import { DEFAULT_SKIN_IDS, defaultSkinIdFor } from './skins';
 import { defaultKeyBindings, ensureAbilitySlots } from './stats';
 import type { Achievement, LocalFriend, PlayerProfile, RobotDesign } from './types';
 
@@ -129,13 +131,16 @@ export function defaultAchievements(): Achievement[] {
 
 export function createDefaultProfile(username: string): PlayerProfile {
   const robots: RobotDesign[] = JSON.parse(JSON.stringify(STARTER_ROBOTS));
-  for (const r of robots) r.abilitySlots = ensureAbilitySlots(r);
+  for (const r of robots) {
+    r.abilitySlots = ensureAbilitySlots(r);
+    r.partSkinIds = Object.fromEntries(r.parts.map((p) => [p.uid, defaultSkinIdFor(p.componentId)]));
+  }
   const profileId = randomProfileId();
   return {
-    profileVersion: 2,
+    profileVersion: CURRENT_PROFILE_VERSION,
     profileId,
     username: username.trim().slice(0, 22) || 'PILOT',
-    credits: 1600,
+    credits: 1800,
     localRating: 1050,
     wins: 0,
     losses: 0,
@@ -146,6 +151,8 @@ export function createDefaultProfile(username: string): PlayerProfile {
     favoriteRobotId: robots[0].id,
     activeRobotId: robots[0].id,
     unlockedParts: [...STARTER_UNLOCKED_IDS],
+    unlockedSkinIds: [...DEFAULT_SKIN_IDS],
+    crateOpenCount: 0,
     robots,
     savedBlueprints: [],
     matchHistory: [],
@@ -230,18 +237,11 @@ export async function loadEncryptedProfile(): Promise<{ profile: PlayerProfile |
     if (envelope.version !== 1 || envelope.alg !== 'AES-GCM-256') {
       return { profile: null, error: 'Unsupported encrypted profile format version.' };
     }
-    const profile = await decryptJson<PlayerProfile>(key, envelope.iv, envelope.ciphertext);
-    if (!profile?.profileId || !Array.isArray(profile.robots)) {
+    const rawProfile = await decryptJson<PlayerProfile>(key, envelope.iv, envelope.ciphertext);
+    if (!rawProfile?.profileId || !Array.isArray(rawProfile.robots)) {
       return { profile: null, error: 'Decrypted profile payload is corrupted.' };
     }
-    // Ensure starter parts remain unlocked & default keybindings exist
-    profile.unlockedParts = Array.from(new Set([...STARTER_UNLOCKED_IDS, ...(profile.unlockedParts ?? [])]));
-    if (!profile.settings?.keybindings) {
-      profile.settings = { ...createDefaultProfile(profile.username).settings, ...(profile.settings ?? {}), keybindings: defaultKeyBindings() };
-    }
-    for (const r of profile.robots) {
-      r.abilitySlots = ensureAbilitySlots(r);
-    }
+    const profile = migrateProfile(rawProfile, createDefaultProfile(rawProfile.username).settings);
     return { profile };
   } catch {
     return { profile: null, error: 'Local encrypted profile storage is unavailable or the saved profile is corrupted.' };
@@ -312,11 +312,12 @@ export async function importEncryptedBackup(rawJson: string, passphrase: string)
   if (!decrypted?.profileId || !Array.isArray(decrypted.robots)) {
     throw new Error('Backup contents are incomplete or corrupted.');
   }
+  const migrated = migrateProfile(decrypted, createDefaultProfile(decrypted.username).settings);
   // Persist into IndexedDB with a fresh per-device AES-GCM key
   const newKey = await generateProfileKey();
-  await idbPut(STORE_KEYS, decrypted.profileId, newKey);
-  await saveEncryptedProfile(decrypted);
-  return decrypted;
+  await idbPut(STORE_KEYS, migrated.profileId, newKey);
+  await saveEncryptedProfile(migrated);
+  return migrated;
 }
 
 export function getWsUrl(): string {

@@ -230,6 +230,67 @@ export interface AbilitySlotAssignments {
   slot4: string | null; // F
 }
 
+export type CosmeticRarity = 'standard' | 'rare' | 'epic' | 'legendary' | 'mythical';
+
+export type CrateTier = 'basic' | 'epic' | 'legendary' | 'mythical';
+
+export type MaterialFamily =
+  | 'painted_alloy'
+  | 'brushed_titanium'
+  | 'reinforced_steel'
+  | 'ceramic_armor'
+  | 'carbon_fiber'
+  | 'dark_polymer'
+  | 'anodized_metal'
+  | 'copper_brass'
+  | 'holographic_mythic';
+
+export type SkinPattern =
+  | 'solid'
+  | 'twotone'
+  | 'stripes'
+  | 'camo'
+  | 'hex'
+  | 'carbon'
+  | 'circuit'
+  | 'damascus'
+  | 'prism';
+
+export interface SkinDef {
+  id: string;
+  componentId: string;
+  name: string;
+  description: string;
+  rarity: CosmeticRarity;
+  materialFamily: MaterialFamily;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  emissiveColor?: string;
+  emissiveIntensity?: number;
+  normalStrength?: number;
+  pattern: SkinPattern;
+  decalText?: string;
+  price: number;
+  isDefault?: boolean;
+  fxKind?: 'none' | 'pulse' | 'shimmer' | 'plasma';
+}
+
+export interface CrateDef {
+  id: CrateTier;
+  name: string;
+  subtitle: string;
+  description: string;
+  price: number;
+  accentColor: string;
+  odds: Record<CosmeticRarity, number>;
+  counts: Record<CosmeticRarity, number>;
+  skinIds: string[];
+}
+
 export interface RobotDesign {
   id: string;
   name: string;
@@ -239,6 +300,7 @@ export interface RobotDesign {
   accentColor: string;
   chassisId: string;
   parts: InstalledPart[];
+  partSkinIds?: Record<string, string>; // keyed by InstalledPart.uid
   abilitySlots: AbilitySlotAssignments;
   createdAt: number;
   updatedAt: number;
@@ -544,6 +606,8 @@ export interface PlayerProfile {
   favoriteRobotId: string;
   activeRobotId: string;
   unlockedParts: string[];
+  unlockedSkinIds?: string[];
+  crateOpenCount?: number;
   robots: RobotDesign[];
   savedBlueprints: BlueprintEntry[];
   matchHistory: MatchRecord[];
@@ -559,6 +623,7 @@ export type AppView =
   | 'garage'
   | 'battle'
   | 'market'
+  | 'collection'
   | 'blueprints'
   | 'rankings'
   | 'friends'

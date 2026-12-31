@@ -20,6 +20,7 @@ import {
 import type { OnlineMatchSession } from './ManualArenaView';
 
 export interface LaunchManualMatch {
+  matchId: string;
   mode: MatchMode;
   arenaId: ArenaId;
   online?: OnlineMatchSession | null;
@@ -172,6 +173,7 @@ export function BattleHubView({
             setQueueInfo(null);
             setRoom(null);
             onStartMatch({
+              matchId: msg.matchId,
               mode: msg.mode,
               arenaId: msg.arenaId,
               online: { ws, matchId: msg.matchId, yourId: msg.yourId, roster: msg.roster }
@@ -347,7 +349,11 @@ export function BattleHubView({
             onClick={() => {
               if (!guardReady()) return;
               soundEngine.click();
-              onStartMatch({ mode: 'practice', arenaId: selectedArena });
+              onStartMatch({
+                matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+                mode: 'practice',
+                arenaId: selectedArena
+              });
             }}
           >
             Enter Practice

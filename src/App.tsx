@@ -1,29 +1,38 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './game/audio';
-import { COMPONENTS } from './game/catalog';
+import { COMPONENTS, getComponent } from './game/catalog';
+import { CRATES, purchaseSkinAtomic, rollCratesAtomic, type CrateRollOutcome } from './game/cosmeticEconomy';
 import {
   createNewLocalProfile,
   deleteLocalProfile,
   loadEncryptedProfile,
   saveEncryptedProfile
 } from './game/cryptoStore';
+import { migrateRobotDesign } from './game/profileMigrations';
+import { COSMETIC_RARITY_META, SKINS } from './game/skins';
 import { computeRobotStats, equipPartOnDesign } from './game/stats';
 import type {
   AppView,
   ComponentDef,
+  CrateTier,
   LocalFriend,
   MatchRecord,
   MatchStanding,
   PlayerProfile,
-  RobotDesign
+  RobotDesign,
+  SkinDef
 } from './game/types';
 import {
   ChevronRight,
+  Home,
   Layers,
+  Package,
+  Palette,
   Play,
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Swords,
   Trophy,
   User,
@@ -36,11 +45,14 @@ import { GarageView } from './components/GarageView';
 import { ManualArenaView } from './components/ManualArenaView';
 import { MarketView } from './components/MarketView';
 import { RobotViewport } from './components/RobotViewport';
+import { SkinCollectionView } from './components/SkinCollectionView';
 
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Wrench }[] = [
+  { id: 'menu', label: 'Home', icon: Home },
   { id: 'garage', label: 'Garage', icon: Wrench },
   { id: 'battle', label: 'Battle', icon: Swords },
   { id: 'market', label: 'Market', icon: ShoppingBag },
+  { id: 'collection', label: 'Collection', icon: Palette },
   { id: 'blueprints', label: 'Blueprints', icon: Layers },
   { id: 'rankings', label: 'Rankings', icon: Trophy },
   { id: 'friends', label: 'Friends', icon: Users },
@@ -63,11 +75,21 @@ export function App() {
   const [activeMatch, setActiveMatch] = useState<LaunchManualMatch | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  // Ref-backed authoritative profile pointer so persistence side effects NEVER run inside React state updaters!
+  const profileRef = useRef<PlayerProfile | null>(null);
+  profileRef.current = profile;
+  const completedMatchIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     loadEncryptedProfile().then(({ profile: loaded, error }) => {
       if (loaded) {
         soundEngine.enabled = loaded.settings.audioEnabled;
         soundEngine.volume = loaded.settings.sfxVolume;
+        profileRef.current = loaded;
+        // Seed completedMatchIdsRef from persisted history to guarantee zero double-awards even across re-mounts
+        for (const rec of loaded.matchHistory ?? []) {
+          completedMatchIdsRef.current.add(rec.id);
+        }
         setProfile(loaded);
       } else if (error) {
         setLoadError(error);
@@ -82,19 +104,25 @@ export function App() {
     window.setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3200);
   }, []);
 
-  const persistProfile = useCallback((updater: (p: PlayerProfile) => PlayerProfile) => {
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      saveEncryptedProfile(next).catch(() => {});
-      return next;
-    });
+  const commitProfile = useCallback((next: PlayerProfile) => {
+    profileRef.current = next;
+    setProfile(next);
+    saveEncryptedProfile(next).catch(() => {});
   }, []);
+
+  const persistProfile = useCallback((updater: (p: PlayerProfile) => PlayerProfile) => {
+    const current = profileRef.current;
+    if (!current) return;
+    const next = updater(current);
+    if (next === current) return;
+    commitProfile(next);
+  }, [commitProfile]);
 
   const handleCreateProfile = async () => {
     const clean = usernameInput.trim();
     if (!clean) return;
     const p = await createNewLocalProfile(clean);
+    profileRef.current = p;
     setProfile(p);
     setLoadError(null);
     toast(`Welcome, ${p.username}! Profile encrypted locally.`, 'ok');
@@ -117,12 +145,11 @@ export function App() {
     );
   }
 
-  // First-time local profile registration (no account/email/cloud required)
   if (!profile || !activeRobot || !activeStats) {
     return (
       <div className="mf-app" style={{ display: 'grid', placeItems: 'center', padding: 20 }}>
-        <div className="mf-panel" style={{ width: '100%', maxWidth: 460, padding: 28, textAlign: 'center' }}>
-          <div className="mf-brand-mark" style={{ width: 42, height: 42, fontSize: 22, margin: '0 auto 12px' }}>M</div>
+        <div className="mf-panel" style={{ width: '100%', maxWidth: 460, padding: 28, textAlign: 'center', borderTop: '3px solid #ffb83d' }}>
+          <div className="mf-brand-mark" style={{ width: 44, height: 44, fontSize: 22, margin: '0 auto 12px' }}>M</div>
           <h1 className="font-display" style={{ fontSize: 34, fontWeight: 700, letterSpacing: '0.14em' }}>MECHFORGE</h1>
           <p style={{ fontSize: 12, color: 'var(--text-secondary)', letterSpacing: '0.08em', textTransform: 'uppercase', margin: '6px 0 18px' }}>
             Build. Customize. Pilot. Compete.
@@ -165,10 +192,11 @@ export function App() {
   };
 
   const handleCreateRobot = (design: RobotDesign) => {
+    const migrated = migrateRobotDesign(design);
     persistProfile((p) => ({
       ...p,
-      robots: [...p.robots, design],
-      activeRobotId: design.id,
+      robots: [...p.robots, migrated],
+      activeRobotId: migrated.id,
       achievements: p.achievements.map((a) =>
         a.id === 'builder_4' ? { ...a, progress: p.robots.length + 1, unlocked: a.unlocked || p.robots.length + 1 >= a.target } : a
       )
@@ -176,15 +204,26 @@ export function App() {
   };
 
   const handleDuplicateRobot = (design: RobotDesign) => {
+    // Remap part UIDs cleanly while preserving every single part's equipped skin!
+    const oldCopy: RobotDesign = JSON.parse(JSON.stringify(design));
+    const newSkinMap: Record<string, string> = {};
+    const newParts = oldCopy.parts.map((pt) => {
+      const nextUid = `${pt.slotRole}_${pt.componentId}_${Math.random().toString(36).slice(2, 7)}`;
+      const skinId = oldCopy.partSkinIds?.[pt.uid];
+      if (skinId) newSkinMap[nextUid] = skinId;
+      return { ...pt, uid: nextUid };
+    });
     const copy: RobotDesign = {
-      ...JSON.parse(JSON.stringify(design)),
+      ...oldCopy,
       id: `bot_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       name: `${design.name} B`,
+      parts: newParts,
+      partSkinIds: newSkinMap,
       createdAt: Date.now(),
       updatedAt: Date.now()
     };
     handleCreateRobot(copy);
-    toast(`Duplicated as ${copy.name}`, 'cyan');
+    toast(`Duplicated ${copy.name} with all skins intact`, 'cyan');
   };
 
   const handleDeleteRobot = (id: string) => {
@@ -202,22 +241,21 @@ export function App() {
   };
 
   const handleBuyComponent = (def: ComponentDef) => {
-    if (profile.unlockedParts.includes(def.id)) return;
-    if (profile.credits < def.price) {
-      toast(`Need ${def.price - profile.credits} more credits to unlock ${def.name}.`, 'danger');
+    const cur = profileRef.current;
+    if (!cur || cur.unlockedParts.includes(def.id)) return;
+    if (cur.credits < def.price) {
+      toast(`Need ${def.price - cur.credits} more credits to unlock ${def.name}.`, 'danger');
       return;
     }
     soundEngine.buy();
-    persistProfile((p) => {
-      const nextUnlocked = [...p.unlockedParts, def.id];
-      return {
-        ...p,
-        credits: p.credits - def.price,
-        unlockedParts: nextUnlocked,
-        achievements: p.achievements.map((a) =>
-          a.id === 'collector_38' ? { ...a, progress: nextUnlocked.length, unlocked: a.unlocked || nextUnlocked.length >= a.target } : a
-        )
-      };
+    const nextUnlocked = [...cur.unlockedParts, def.id];
+    commitProfile({
+      ...cur,
+      credits: cur.credits - def.price,
+      unlockedParts: nextUnlocked,
+      achievements: cur.achievements.map((a) =>
+        a.id === 'collector_38' ? { ...a, progress: nextUnlocked.length, unlocked: a.unlocked || nextUnlocked.length >= a.target } : a
+      )
     });
     toast(`Unlocked ${def.name}!`, 'ok');
   };
@@ -226,6 +264,57 @@ export function App() {
     soundEngine.equip();
     handleUpdateRobot(equipPartOnDesign(activeRobot, def.id));
     toast(`Equipped ${def.name} on ${activeRobot.name}`, 'cyan');
+  };
+
+  const handleBuySkin = (skin: SkinDef) => {
+    const cur = profileRef.current;
+    if (!cur) return;
+    const res = purchaseSkinAtomic(cur, skin.id);
+    if (res.error) {
+      toast(res.error, 'danger');
+      return;
+    }
+    soundEngine.buy();
+    commitProfile(res.nextProfile);
+    toast(`Unlocked ${skin.name} (${COSMETIC_RARITY_META[skin.rarity].label})!`, 'ok');
+  };
+
+  const handleEquipPartSkin = (partUid: string, skinId: string) => {
+    const cur = profileRef.current;
+    if (!cur) return;
+    const bot = cur.robots.find((r) => r.id === cur.activeRobotId) ?? cur.robots[0];
+    if (!bot) return;
+    soundEngine.equip();
+    handleUpdateRobot({
+      ...bot,
+      updatedAt: Date.now(),
+      partSkinIds: { ...(bot.partSkinIds ?? {}), [partUid]: skinId }
+    });
+    toast('Skin applied!', 'cyan');
+  };
+
+  const handleEquipSkinGlobal = (skin: SkinDef) => {
+    const cur = profileRef.current;
+    if (!cur) return;
+    const bot = cur.robots.find((r) => r.id === cur.activeRobotId) ?? cur.robots[0];
+    const targetPart = bot?.parts.find((p) => p.componentId === skin.componentId);
+    if (!targetPart) {
+      toast(`Equip ${getComponent(skin.componentId).name} on ${bot?.name ?? 'your mech'} first.`, 'danger');
+      return;
+    }
+    handleEquipPartSkin(targetPart.uid, skin.id);
+  };
+
+  const handleOpenCrates = (crateId: CrateTier, count: 1 | 5 | 10): CrateRollOutcome[] | null => {
+    const cur = profileRef.current;
+    if (!cur) return null;
+    const res = rollCratesAtomic(cur, crateId, count);
+    if (res.error) {
+      toast(res.error, 'danger');
+      return null;
+    }
+    commitProfile(res.nextProfile);
+    return res.outcomes;
   };
 
   const handleSaveBlueprint = (design: RobotDesign) => {
@@ -246,18 +335,37 @@ export function App() {
     }));
   };
 
-  const handleMatchFinished = (standings: MatchStanding[], credits: number, ratingDelta: number, duration: number) => {
-    if (!activeMatch) return;
-    const me = standings.find((s) => s.playerId === (activeMatch.online?.yourId ?? 'local_player'));
+  // STRICT IDEMPOTENT MATCH COMPLETION (guarded by permanent matchId ref + history check, outside state updater!)
+  const handleMatchFinished = (
+    matchId: string,
+    standings: MatchStanding[],
+    credits: number,
+    ratingDelta: number,
+    duration: number
+  ) => {
+    const cur = profileRef.current;
+    if (!cur || !matchId) return;
+    if (completedMatchIdsRef.current.has(matchId) || cur.matchHistory.some((m) => m.id === matchId)) {
+      return; // Strictly ignore duplicate completion events!
+    }
+    completedMatchIdsRef.current.add(matchId);
+
+    const matchMeta = activeMatch;
+    const mode = matchMeta?.mode ?? 'quick_1v1';
+    const arenaId = matchMeta?.arenaId ?? 'cinder_basin';
+    const myPlayerId = matchMeta?.online?.yourId ?? 'local_player';
+    const me = standings.find((s) => s.playerId === myPlayerId);
     const placement = me?.placement ?? standings.length;
     const won = placement === 1;
-    const isFFA = activeMatch.mode === 'ffa_4p' || activeMatch.mode === 'private_ffa';
+    const isFFA = mode === 'ffa_4p' || mode === 'private_ffa';
+    const bot = cur.robots.find((r) => r.id === cur.activeRobotId) ?? cur.robots[0];
+
     const rec: MatchRecord = {
-      id: `m_${Date.now().toString(36)}`,
+      id: matchId, // permanent unique match ID!
       timestamp: Date.now(),
-      mode: activeMatch.mode,
-      arenaId: activeMatch.arenaId,
-      playerRobotName: activeRobot.name,
+      mode,
+      arenaId,
+      playerRobotName: bot.name,
       opponents: standings.filter((s) => s.playerId !== me?.playerId).map((s) => s.name),
       placement,
       totalPlayers: standings.length,
@@ -270,36 +378,39 @@ export function App() {
       ratingDelta
     };
 
-    persistProfile((p) => {
-      const nextMatches = p.matchesPlayed + 1;
-      const nextWins = p.wins + (won ? 1 : 0);
-      const nextLosses = p.losses + (won ? 0 : 1);
-      const nextFfaWins = p.ffaWins + (isFFA && won ? 1 : 0);
-      const nextDmg = p.totalDamage + (me?.damageDealt ?? 0);
-      return {
-        ...p,
-        credits: p.credits + credits,
-        localRating: Math.max(800, p.localRating + ratingDelta),
-        matchesPlayed: nextMatches,
-        wins: nextWins,
-        losses: nextLosses,
-        ffaWins: nextFfaWins,
-        totalKills: p.totalKills + (me?.kills ?? 0),
-        totalDamage: nextDmg,
-        matchHistory: [rec, ...p.matchHistory].slice(0, 40),
-        robots: p.robots.map((r) =>
-          r.id === activeRobot.id ? { ...r, wins: (r.wins ?? 0) + (won ? 1 : 0), losses: (r.losses ?? 0) + (won ? 0 : 1) } : r
-        ),
-        achievements: p.achievements.map((a) => {
-          if (a.id === 'first_match') return { ...a, progress: nextMatches, unlocked: a.unlocked || nextMatches >= 1 };
-          if (a.id === 'first_win') return { ...a, progress: nextWins, unlocked: a.unlocked || nextWins >= 1 };
-          if (a.id === 'ffa_podium') return { ...a, progress: nextFfaWins, unlocked: a.unlocked || nextFfaWins >= 1 };
-          if (a.id === 'damage_2500') return { ...a, progress: nextDmg, unlocked: a.unlocked || nextDmg >= 2500 };
-          return a;
-        })
-      };
+    const nextMatches = cur.matchesPlayed + 1;
+    const nextWins = cur.wins + (won ? 1 : 0);
+    const nextLosses = cur.losses + (won ? 0 : 1);
+    const nextFfaWins = cur.ffaWins + (isFFA && won ? 1 : 0);
+    const nextDmg = cur.totalDamage + (me?.damageDealt ?? 0);
+
+    commitProfile({
+      ...cur,
+      credits: cur.credits + credits,
+      localRating: Math.max(800, cur.localRating + ratingDelta),
+      matchesPlayed: nextMatches,
+      wins: nextWins,
+      losses: nextLosses,
+      ffaWins: nextFfaWins,
+      totalKills: cur.totalKills + (me?.kills ?? 0),
+      totalDamage: nextDmg,
+      matchHistory: [rec, ...cur.matchHistory].slice(0, 60),
+      robots: cur.robots.map((r) =>
+        r.id === bot.id ? { ...r, wins: (r.wins ?? 0) + (won ? 1 : 0), losses: (r.losses ?? 0) + (won ? 0 : 1) } : r
+      ),
+      achievements: cur.achievements.map((a) => {
+        if (a.id === 'first_match') return { ...a, progress: nextMatches, unlocked: a.unlocked || nextMatches >= 1 };
+        if (a.id === 'first_win') return { ...a, progress: nextWins, unlocked: a.unlocked || nextWins >= 1 };
+        if (a.id === 'ffa_podium') return { ...a, progress: nextFfaWins, unlocked: a.unlocked || nextFfaWins >= 1 };
+        if (a.id === 'damage_2500') return { ...a, progress: nextDmg, unlocked: a.unlocked || nextDmg >= 2500 };
+        return a;
+      })
     });
   };
+
+  const ownedSkinCount = SKINS.filter((s) => !s.isDefault && (profile.unlockedSkinIds ?? []).includes(s.id)).length;
+  const recentMatch = profile.matchHistory[0];
+  const featuredCrate = CRATES[3]; // Mythical Supply Case
 
   return (
     <div className="mf-app">
@@ -316,7 +427,7 @@ export function App() {
               className={`mf-nav-item ${!activeMatch && view === id ? 'active' : ''}`}
               onClick={() => { soundEngine.click(); setActiveMatch(null); setView(id); }}
             >
-              <Icon size={14} />
+              <Icon size={13} />
               <span>{label}</span>
             </button>
           ))}
@@ -331,6 +442,7 @@ export function App() {
       <main className="mf-main-stage">
         {activeMatch ? (
           <ManualArenaView
+            matchId={activeMatch.matchId}
             mode={activeMatch.mode}
             arenaId={activeMatch.arenaId}
             playerDesign={activeRobot}
@@ -351,26 +463,27 @@ export function App() {
         ) : view === 'menu' ? (
           <div style={{ position: 'relative', width: '100%', height: '100%' }}>
             <RobotViewport design={activeRobot} showHangar autoRotate={false} cameraPreset="menu" graphicsQuality={profile.settings.graphicsQuality} />
-            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg, rgba(14,22,34,0.82) 0%, rgba(14,22,34,0.28) 42%, rgba(14,22,34,0.0) 70%)', pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg, rgba(10,14,22,0.88) 0%, rgba(12,18,28,0.34) 44%, rgba(10,14,22,0.08) 72%)', pointerEvents: 'none' }} />
 
-            <div className="mf-anim-in" style={{ position: 'absolute', top: '50%', left: 36, transform: 'translateY(-50%)', maxWidth: 430, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Left Tactical Esports Hero Stack */}
+            <div className="mf-anim-in" style={{ position: 'absolute', top: '50%', left: 32, transform: 'translateY(-50%)', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 13 }}>
               <div>
-                <div className="mf-section-label" style={{ color: 'var(--accent-amber)', marginBottom: 4 }}>
-                  MANUAL-PILOTED 3D COMBAT ARENA
+                <div className="mf-section-label" style={{ color: 'var(--accent-amber-bright)', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={12} /> COMPETITIVE 3D MECH ARENA • LIVE MULTIPLAYER
                 </div>
-                <h1 className="font-display" style={{ fontSize: 50, fontWeight: 700, letterSpacing: '0.1em', lineHeight: 0.96 }}>
+                <h1 className="font-display" style={{ fontSize: 52, fontWeight: 700, letterSpacing: '0.1em', lineHeight: 0.94, textShadow: '0 6px 28px rgba(0,0,0,0.65)' }}>
                   MECHFORGE
                 </h1>
-                <p style={{ fontSize: 12, letterSpacing: '0.07em', color: 'var(--text-secondary)', marginTop: 8, textTransform: 'uppercase' }}>
-                  Build. Customize. Pilot. Compete.
+                <p style={{ fontSize: 12, letterSpacing: '0.09em', color: 'var(--text-secondary)', marginTop: 8, textTransform: 'uppercase' }}>
+                  Build. Skin. Pilot. Dominate.
                 </p>
               </div>
 
-              <div className="mf-panel" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="mf-panel" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8, borderLeft: '3px solid #ffb83d' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <div className="mf-section-label" style={{ fontSize: 9 }}>Pilot: {profile.username}</div>
-                    <div className="font-display" style={{ fontSize: 17, fontWeight: 700, color: '#ffb83d' }}>{activeRobot.name}</div>
+                    <div className="mf-section-label" style={{ fontSize: 9 }}>PILOT: {profile.username} • {profile.wins}W / {profile.losses}L</div>
+                    <div className="font-display" style={{ fontSize: 18, fontWeight: 700, color: '#ffb83d' }}>{activeRobot.name}</div>
                   </div>
                   <span className="mf-badge mf-rarity-rare">{activeStats.archetype}</span>
                 </div>
@@ -389,30 +502,65 @@ export function App() {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button className="mf-btn mf-btn-primary" style={{ padding: '11px 18px', fontSize: 13 }} onClick={() => { soundEngine.click(); setView('battle'); }}>
-                  <Play size={15} /> Enter Battle Hub
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
+                <button className="mf-btn mf-btn-primary mf-btn-lg" onClick={() => { soundEngine.click(); setView('battle'); }}>
+                  <Play size={15} /> Quick Play
                 </button>
-                <button className="mf-btn" style={{ padding: '11px 18px', fontSize: 13 }} onClick={() => { soundEngine.click(); setView('garage'); }}>
-                  <Wrench size={15} /> Open Garage
+                <button className="mf-btn mf-btn-cyan mf-btn-lg" onClick={() => { soundEngine.click(); setView('battle'); }}>
+                  <Users size={15} /> Private Match
+                </button>
+                <button className="mf-btn" onClick={() => { soundEngine.click(); setView('garage'); }}>
+                  <Wrench size={14} /> Garage & Skins
+                </button>
+                <button className="mf-btn" onClick={() => { soundEngine.click(); setView('market'); }}>
+                  <Package size={14} /> Supply Cases
                 </button>
               </div>
             </div>
 
-            <div className="mf-panel" style={{ position: 'absolute', bottom: 24, right: 24, padding: '11px 16px', display: 'flex', gap: 18, alignItems: 'center' }}>
-              <div>
-                <div className="mf-section-label" style={{ fontSize: 9 }}>Parts</div>
-                <div className="font-mono" style={{ fontSize: 14, fontWeight: 700 }}>{profile.unlockedParts.length}/{COMPONENTS.length}</div>
+            {/* Right Featured Mythical Case + Recent Match Telemetry */}
+            <div style={{ position: 'absolute', bottom: 22, right: 24, display: 'flex', flexDirection: 'column', gap: 10, width: 310 }}>
+              <div
+                className="mf-panel"
+                onClick={() => { soundEngine.click(); setView('market'); }}
+                role="button"
+                tabIndex={0}
+                style={{
+                  padding: '12px 14px',
+                  cursor: 'pointer',
+                  borderColor: 'rgba(255,110,199,0.6)',
+                  background: 'linear-gradient(135deg, rgba(64,22,78,0.88) 0%, rgba(16,24,38,0.92) 65%)'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="mf-section-label" style={{ fontSize: 9, color: '#ff6ec7' }}>FEATURED COLLECTION</span>
+                  <Sparkles size={13} color="#ff6ec7" />
+                </div>
+                <div className="font-display" style={{ fontSize: 17, fontWeight: 700, color: '#fff', marginTop: 2 }}>{featuredCrate.name}</div>
+                <div style={{ fontSize: 11, color: '#d8b4fe', marginTop: 2 }}>
+                  30% Mythical • 45% Legendary • Open 1× / 5× / 10×
+                </div>
               </div>
-              <div>
-                <div className="mf-section-label" style={{ fontSize: 9 }}>Modes</div>
-                <div className="font-mono" style={{ fontSize: 13, fontWeight: 700 }}>1v1 / 1v1v1v1</div>
+
+              {recentMatch && (
+                <div className="mf-panel" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div className="mf-section-label" style={{ fontSize: 8.5 }}>LAST MATCH</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: recentMatch.result === 'win' ? '#4fe0a0' : '#f28585' }}>
+                      #{recentMatch.placement} {recentMatch.mode.replace('_', ' ').toUpperCase()}
+                    </div>
+                  </div>
+                  <div className="font-mono" style={{ fontSize: 11, color: '#f2c057' }}>+{recentMatch.creditsEarned} CR</div>
+                </div>
+              )}
+
+              <div className="mf-panel" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div className="mf-section-label" style={{ fontSize: 8.5 }}>Parts / Skins</div>
+                  <div className="font-mono" style={{ fontSize: 12.5, fontWeight: 700 }}>{profile.unlockedParts.length}/{COMPONENTS.length} • {ownedSkinCount} Skins</div>
+                </div>
+                <button className="mf-btn mf-btn-sm mf-btn-ghost" onClick={() => setView('collection')}>Vault <ChevronRight size={13} /></button>
               </div>
-              <div>
-                <div className="mf-section-label" style={{ fontSize: 9 }}>Arenas</div>
-                <div className="font-mono" style={{ fontSize: 14, fontWeight: 700 }}>6</div>
-              </div>
-              <button className="mf-btn mf-btn-sm mf-btn-ghost" onClick={() => setView('market')}>Market <ChevronRight size={13} /></button>
             </div>
           </div>
         ) : view === 'garage' ? (
@@ -425,7 +573,13 @@ export function App() {
             onDuplicateRobot={handleDuplicateRobot}
             onDeleteRobot={handleDeleteRobot}
             onBuyComponent={handleBuyComponent}
-            onTestFight={() => setActiveMatch({ mode: 'practice', arenaId: 'cinder_basin' })}
+            onBuySkin={handleBuySkin}
+            onEquipPartSkin={handleEquipPartSkin}
+            onTestFight={() => setActiveMatch({
+              matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+              mode: 'practice',
+              arenaId: 'cinder_basin'
+            })}
             onSaveBlueprint={handleSaveBlueprint}
             onToast={toast}
           />
@@ -443,6 +597,16 @@ export function App() {
             activeRobot={activeRobot}
             onBuyComponent={handleBuyComponent}
             onEquipComponent={handleEquipFromMarket}
+            onBuySkin={handleBuySkin}
+            onEquipSkin={handleEquipSkinGlobal}
+            onOpenCrates={handleOpenCrates}
+          />
+        ) : view === 'collection' ? (
+          <SkinCollectionView
+            profile={profile}
+            activeRobot={activeRobot}
+            onBuySkin={handleBuySkin}
+            onEquipSkin={handleEquipSkinGlobal}
           />
         ) : view === 'blueprints' ? (
           <BlueprintsView
@@ -464,16 +628,18 @@ export function App() {
         ) : view === 'profile' ? (
           <ProfileView
             profile={profile}
-            onUpdateProfile={(next) => { setProfile(next); saveEncryptedProfile(next).catch(() => {}); }}
-            onReplaceProfile={(next) => { setProfile(next); saveEncryptedProfile(next).catch(() => {}); }}
+            onUpdateProfile={commitProfile}
+            onReplaceProfile={commitProfile}
             onToast={toast}
           />
         ) : (
           <SettingsView
             profile={profile}
-            onUpdateProfile={(next) => { setProfile(next); saveEncryptedProfile(next).catch(() => {}); }}
+            onUpdateProfile={commitProfile}
             onResetProfile={async () => {
               await deleteLocalProfile(profile.profileId);
+              profileRef.current = null;
+              completedMatchIdsRef.current.clear();
               setProfile(null);
             }}
             onToast={toast}

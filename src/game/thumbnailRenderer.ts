@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getComponent } from './catalog';
 import { buildComponentMesh, createSharedThumbContext, disposeObject, subscribeRobotPartsReady, type BuildCtx } from './meshFactory';
+import { applySkinToComponentObject } from './skinRenderer';
+import { getSkin } from './skins';
 import { buildRealisticEnvironment } from './textures';
 
 const thumbCache = new Map<string, string>();
@@ -124,4 +126,72 @@ export function renderComponentThumbnail(componentId: string): string {
 
 export function getCachedThumbnail(componentId: string): string | undefined {
   return thumbCache.get(componentId);
+}
+
+const skinThumbCache = new Map<string, string>();
+
+export function getCachedSkinThumbnail(skinId: string): string | undefined {
+  return skinThumbCache.get(skinId);
+}
+
+export function renderSkinThumbnail(skinId: string): string {
+  if (skinThumbCache.has(skinId)) return skinThumbCache.get(skinId)!;
+  if (typeof document === 'undefined') return '';
+  try {
+    const skin = getSkin(skinId);
+    if (!skin) return '';
+    ensureStudio();
+    if (!sharedRenderer || !sharedScene || !sharedCamera || !sharedPivot || !sharedCtx) return '';
+    while (sharedPivot.children.length > 0) {
+      const child = sharedPivot.children.pop()!;
+      disposeObject(child);
+    }
+
+    const def = getComponent(skin.componentId);
+    sharedCtx.accent.color.set(skin.accentColor || def.colorAccent);
+    sharedCtx.glass.color.set(skin.emissiveColor || skin.accentColor);
+    sharedCtx.glass.emissive.set(skin.emissiveColor || skin.accentColor);
+    sharedCtx.glow.color.set(skin.emissiveColor || skin.accentColor);
+    sharedCtx.glow.emissive.set(skin.emissiveColor || skin.accentColor);
+
+    const mesh = buildComponentMesh(skin.componentId, sharedCtx, skin.accentColor);
+    applySkinToComponentObject(mesh, skin, sharedCtx);
+    mesh.position.set(0, 0, 0);
+    mesh.rotation.set(0, 0, 0);
+    mesh.scale.set(1, 1, 1);
+    mesh.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(mesh);
+    if (!box.isEmpty()) {
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      mesh.position.sub(center);
+      const maxDim = Math.max(size.x, size.y, size.z, 0.35);
+      const holder = new THREE.Group();
+      holder.add(mesh);
+      holder.scale.setScalar(1.48 / maxDim);
+      holder.rotation.y = -0.56;
+      sharedPivot.add(holder);
+    } else {
+      sharedPivot.add(mesh);
+    }
+
+    sharedRenderer.clear();
+    sharedRenderer.render(sharedScene, sharedCamera);
+    const url = sharedRenderer.domElement.toDataURL('image/png');
+    if (url && url.length > 1200) {
+      skinThumbCache.set(skinId, url);
+    }
+    return url;
+  } catch {
+    return '';
+  }
+}
+
+export function clearAllThumbCaches() {
+  thumbCache.clear();
+  skinThumbCache.clear();
+  thumbListeners.forEach((cb) => cb());
 }

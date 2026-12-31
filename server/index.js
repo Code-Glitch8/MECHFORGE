@@ -11,7 +11,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { ARENA_CONFIGS, AuthoritativeMatch } from './matchCore.js';
+import { ARENA_CONFIGS, AuthoritativeMatch, sanitizeDesignCosmetics } from './matchCore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(__dirname, '..', 'dist');
@@ -29,6 +29,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 if (fs.existsSync(DIST)) {
+  app.use('/MECHFORGE', express.static(DIST));
   app.use(express.static(DIST));
   app.get('/{*splat}', (_req, res) => {
     res.sendFile(path.join(DIST, 'index.html'));
@@ -82,7 +83,7 @@ function launchMatch(mode, arenaId, durationSec, entries) {
     mode,
     arenaId: chosenArena,
     durationSec,
-    players: entries.map((e) => ({ id: e.id, name: e.name, design: e.design, summaryStats: e.summaryStats }))
+    players: entries.map((e) => ({ id: e.id, name: e.name, design: sanitizeDesignCosmetics(e.design), summaryStats: e.summaryStats }))
   });
   const sockets = new Map();
   for (const e of entries) {
@@ -190,7 +191,7 @@ wss.on('connection', (ws) => {
       queues[mode].push({
         id: myId,
         name: String(msg.name || 'PILOT').slice(0, 22),
-        design: msg.design,
+        design: sanitizeDesignCosmetics(msg.design),
         summaryStats: msg.summaryStats,
         rating: Number(msg.rating) || 1050,
         arenaId: msg.arenaId,
@@ -218,7 +219,7 @@ wss.on('connection', (ws) => {
         hostId: myId,
         players: new Map()
       };
-      room.players.set(myId, { id: myId, name: msg.name, design: msg.design, summaryStats: msg.summaryStats, ready: false, ws });
+      room.players.set(myId, { id: myId, name: msg.name, design: sanitizeDesignCosmetics(msg.design), summaryStats: msg.summaryStats, ready: false, ws });
       rooms.set(code, room);
       myRoomCode = code;
       broadcastRoom(room);
@@ -235,7 +236,7 @@ wss.on('connection', (ws) => {
         send(ws, { type: 'room_error', error: `Room ${code} is full (${cap}/${cap}).` });
         return;
       }
-      room.players.set(myId, { id: myId, name: msg.name, design: msg.design, summaryStats: msg.summaryStats, ready: false, ws });
+      room.players.set(myId, { id: myId, name: msg.name, design: sanitizeDesignCosmetics(msg.design), summaryStats: msg.summaryStats, ready: false, ws });
       myRoomCode = code;
       broadcastRoom(room);
       return;
@@ -246,7 +247,7 @@ wss.on('connection', (ws) => {
       const p = room?.players.get(myId);
       if (p) {
         p.ready = Boolean(msg.ready);
-        if (msg.design) p.design = msg.design;
+        if (msg.design) p.design = sanitizeDesignCosmetics(msg.design);
         if (msg.summaryStats) p.summaryStats = msg.summaryStats;
         broadcastRoom(room);
       }
@@ -294,7 +295,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'input') {
       const meta = matches.get(msg.matchId);
-      if (meta) {
+      if (meta && !meta.sim.finished) {
         myMatchId = msg.matchId;
         meta.sim.setInput(myId || msg.playerId, msg.input);
       }

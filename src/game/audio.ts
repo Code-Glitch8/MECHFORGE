@@ -83,6 +83,26 @@ class SoundEngine {
   defeat() {
     [340, 290, 230, 165].forEach((f, i) => setTimeout(() => this.tone(f, f * 0.96, 0.24, 'sawtooth', 0.15), i * 130));
   }
+  crateTick(pitchMult = 1) {
+    this.tone(720 * pitchMult, 380 * pitchMult, 0.032, 'square', 0.08);
+  }
+  crateOpen() {
+    this.noise(0.18, 0.14, 1800);
+    this.tone(240, 620, 0.22, 'sawtooth', 0.13);
+  }
+  crateReveal(rarity: string) {
+    if (rarity === 'mythical') {
+      [523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => this.tone(f, f * 1.02, 0.36, 'triangle', 0.22), i * 80));
+    } else if (rarity === 'legendary') {
+      [440, 554, 659, 880, 1108].forEach((f, i) => setTimeout(() => this.tone(f, f * 1.01, 0.28, 'triangle', 0.2), i * 75));
+    } else if (rarity === 'epic') {
+      [392, 494, 587, 784].forEach((f, i) => setTimeout(() => this.tone(f, f, 0.22, 'triangle', 0.17), i * 75));
+    } else if (rarity === 'rare') {
+      [392, 523, 659].forEach((f, i) => setTimeout(() => this.tone(f, f, 0.18, 'triangle', 0.15), i * 75));
+    } else {
+      this.tone(440, 554, 0.16, 'triangle', 0.14);
+    }
+  }
 }
 
 export const soundEngine = new SoundEngine();

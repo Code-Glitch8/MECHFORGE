@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { soundEngine } from '../game/audio';
 import { CATEGORIES, COMPONENT_BY_ID, COMPONENTS, getComponent } from '../game/catalog';
+import { COSMETIC_RARITY_META, getSkinsForComponent, resolveSkin } from '../game/skins';
 import {
   computeRobotStats,
   createInstalledPart,
@@ -10,7 +11,7 @@ import {
   getRecommendedParts,
   isPartCompatible
 } from '../game/stats';
-import type { ComponentCategory, ComponentDef, InstalledPart, PlayerProfile, RobotDesign } from '../game/types';
+import type { ComponentCategory, ComponentDef, InstalledPart, PlayerProfile, RobotDesign, SkinDef } from '../game/types';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -30,6 +31,7 @@ import {
 } from 'lucide-react';
 import { CATEGORY_META, ComponentCard } from './ComponentCard';
 import { RobotViewport } from './RobotViewport';
+import { SkinThumbnail } from './SkinPreview';
 
 interface GarageViewProps {
   profile: PlayerProfile;
@@ -40,6 +42,8 @@ interface GarageViewProps {
   onDuplicateRobot: (design: RobotDesign) => void;
   onDeleteRobot: (id: string) => void;
   onBuyComponent: (def: ComponentDef) => void;
+  onBuySkin: (skin: SkinDef) => void;
+  onEquipPartSkin: (partUid: string, skinId: string) => void;
   onTestFight: (design: RobotDesign) => void;
   onSaveBlueprint: (design: RobotDesign) => void;
   onToast: (msg: string, tone?: 'ok' | 'danger' | 'cyan') => void;
@@ -57,6 +61,8 @@ export function GarageView({
   onDuplicateRobot,
   onDeleteRobot,
   onBuyComponent,
+  onBuySkin,
+  onEquipPartSkin,
   onTestFight,
   onSaveBlueprint,
   onToast
@@ -69,8 +75,9 @@ export function GarageView({
   const [selectedGhostDef, setSelectedGhostDef] = useState<ComponentDef | null>(null);
   const [equipPulse, setEquipPulse] = useState(0);
   const [selectedPartUid, setSelectedPartUid] = useState<string>(activeRobot.parts[0]?.uid ?? '');
-  const [advTab, setAdvTab] = useState<'mount' | 'tuning' | 'abilities' | 'stats'>('mount');
+  const [advTab, setAdvTab] = useState<'mount' | 'skins' | 'tuning' | 'abilities' | 'stats'>('mount');
   const [exportModal, setExportModal] = useState<string | null>(null);
+  const ownedSkinSet = useMemo(() => new Set(profile.unlockedSkinIds ?? []), [profile.unlockedSkinIds]);
 
   const stats = useMemo(() => computeRobotStats(activeRobot), [activeRobot]);
   const unlockedSet = useMemo(() => new Set(profile.unlockedParts), [profile.unlockedParts]);
@@ -256,8 +263,14 @@ export function GarageView({
               <Wrench size={12} /> Simple Builder
             </button>
             <button
-              className={`mf-btn mf-btn-sm ${builderMode === 'advanced' ? 'mf-btn-cyan' : 'mf-btn-ghost'}`}
-              onClick={() => { setBuilderMode('advanced'); soundEngine.click(); }}
+              className={`mf-btn mf-btn-sm ${builderMode === 'advanced' && advTab === 'skins' ? 'mf-btn-primary' : 'mf-btn-ghost'}`}
+              onClick={() => { setBuilderMode('advanced'); setAdvTab('skins'); soundEngine.click(); }}
+            >
+              <Sparkles size={12} /> Skins
+            </button>
+            <button
+              className={`mf-btn mf-btn-sm ${builderMode === 'advanced' && advTab !== 'skins' ? 'mf-btn-cyan' : 'mf-btn-ghost'}`}
+              onClick={() => { setBuilderMode('advanced'); if (advTab === 'skins') setAdvTab('mount'); soundEngine.click(); }}
             >
               <Sliders size={12} /> Advanced Builder
             </button>
@@ -650,11 +663,12 @@ export function GarageView({
               minHeight: 0
             }}
           >
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-input)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-input)' }}>
               {([
                 ['mount', 'Mount'],
+                ['skins', 'Skins'],
                 ['tuning', 'Tuning'],
-                ['abilities', 'Abilities'],
+                ['abilities', 'Abil'],
                 ['stats', 'Specs']
               ] as const).map(([id, label]) => (
                 <button
@@ -662,10 +676,10 @@ export function GarageView({
                   onClick={() => setAdvTab(id)}
                   className="font-display"
                   style={{
-                    padding: '10px 4px',
-                    fontSize: 11,
+                    padding: '10px 3px',
+                    fontSize: 10.5,
                     fontWeight: 700,
-                    letterSpacing: '0.08em',
+                    letterSpacing: '0.07em',
                     textTransform: 'uppercase',
                     color: advTab === id ? '#8cd8f5' : 'var(--text-muted)',
                     borderBottom: `2px solid ${advTab === id ? '#38a8d8' : 'transparent'}`,
@@ -678,6 +692,73 @@ export function GarageView({
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {advTab === 'skins' && selectedPart && selectedPartDef && (() => {
+                const skins = getSkinsForComponent(selectedPart.componentId);
+                const activeSkin = resolveSkin(activeRobot.partSkinIds?.[selectedPart.uid], selectedPart.componentId);
+                const ownedSkins = skins.filter((s) => s.isDefault || ownedSkinSet.has(s.id));
+                const lockedSkins = skins.filter((s) => !s.isDefault && !ownedSkinSet.has(s.id));
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div className="mf-surface" style={{ padding: 10, borderColor: COSMETIC_RARITY_META[activeSkin.rarity].border }}>
+                      <div className="mf-section-label" style={{ fontSize: 9.5 }}>EQUIPPED ON {selectedPart.slotRole.toUpperCase()}</div>
+                      <div className="font-display" style={{ fontSize: 15, fontWeight: 700, color: COSMETIC_RARITY_META[activeSkin.rarity].color }}>
+                        {activeSkin.name} ({selectedPartDef.name})
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Per-part independent finish — zero combat stat effect</div>
+                    </div>
+
+                    <div>
+                      <div className="mf-section-label" style={{ marginBottom: 6 }}>Compatible Owned ({ownedSkins.length})</div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+                        {ownedSkins.map((sk) => {
+                          const isEq = activeSkin.id === sk.id;
+                          const m = COSMETIC_RARITY_META[sk.rarity];
+                          return (
+                            <div key={sk.id} className="mf-surface" style={{ padding: 7, borderColor: isEq ? '#ffb83d' : m.border, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                              <SkinThumbnail skin={sk} height={58} />
+                              <div className="font-display" style={{ fontSize: 11, fontWeight: 700, color: m.color }}>{sk.name}</div>
+                              <button
+                                className={`mf-btn mf-btn-sm ${isEq ? '' : 'mf-btn-primary'}`}
+                                disabled={isEq}
+                                onClick={() => {
+                                  onEquipPartSkin(selectedPart.uid, sk.id);
+                                  setEquipPulse((k) => k + 1);
+                                }}
+                              >
+                                {isEq ? 'Active' : 'Apply'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {lockedSkins.length > 0 && (
+                      <div>
+                        <div className="mf-section-label" style={{ marginBottom: 6 }}>Locked Finishes ({lockedSkins.length})</div>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+                          {lockedSkins.map((sk) => {
+                            const m = COSMETIC_RARITY_META[sk.rarity];
+                            return (
+                              <div key={sk.id} className="mf-surface" style={{ padding: 7, borderColor: m.border, display: 'flex', flexDirection: 'column', gap: 5, opacity: 0.92 }}>
+                                <SkinThumbnail skin={sk} height={58} />
+                                <div className="font-display" style={{ fontSize: 11, fontWeight: 700, color: m.color }}>{sk.name}</div>
+                                <button
+                                  className="mf-btn mf-btn-sm mf-btn-cyan"
+                                  disabled={profile.credits < sk.price}
+                                  onClick={() => onBuySkin(sk)}
+                                >
+                                  Buy {sk.price} CR
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {advTab === 'mount' && selectedPart && selectedPartDef && (
                 <>
                   <div className="mf-surface" style={{ padding: 12 }}>

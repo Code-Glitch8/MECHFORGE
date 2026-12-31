@@ -553,6 +553,7 @@ export function equipPartOnDesign(
     ...design,
     updatedAt: Date.now(),
     parts: design.parts.map((p) => ({ ...p, offset: [...p.offset], rotation: [...p.rotation], tuning: { ...p.tuning } })),
+    partSkinIds: { ...(design.partSkinIds ?? {}) },
     abilitySlots: { ...(design.abilitySlots ?? { slot1: null, slot2: null, slot3: null, slot4: null }) }
   };
 
@@ -560,8 +561,11 @@ export function equipPartOnDesign(
     next.chassisId = def.id;
     const idx = next.parts.findIndex((p) => p.slotRole === 'chassis');
     const cp = createInstalledPart(def.id, 'chassis', 'core');
-    if (idx >= 0) next.parts[idx] = cp;
-    else next.parts.unshift(cp);
+    if (idx >= 0) {
+      const oldUid = next.parts[idx].uid;
+      if (next.partSkinIds?.[oldUid]) delete next.partSkinIds[oldUid];
+      next.parts[idx] = cp;
+    } else next.parts.unshift(cp);
     next.abilitySlots = ensureAbilitySlots(next);
     return next;
   }
@@ -581,8 +585,11 @@ export function equipPartOnDesign(
 
   const newPart = createInstalledPart(def.id, role, mountId);
   const existingIdx = next.parts.findIndex((p) => p.slotRole === role);
-  if (existingIdx >= 0) next.parts[existingIdx] = newPart;
-  else next.parts.push(newPart);
+  if (existingIdx >= 0) {
+    const oldUid = next.parts[existingIdx].uid;
+    if (next.partSkinIds?.[oldUid]) delete next.partSkinIds[oldUid];
+    next.parts[existingIdx] = newPart;
+  } else next.parts.push(newPart);
 
   next.abilitySlots = ensureAbilitySlots(next);
   return next;
@@ -693,6 +700,7 @@ export function importBlueprintString(raw: string, unlockedIds?: string[]): { de
       accentColor: typeof candidate.accentColor === 'string' ? candidate.accentColor : '#e69d1e',
       chassisId: candidate.chassisId,
       parts: cleanParts,
+      partSkinIds: candidate.partSkinIds && typeof candidate.partSkinIds === 'object' ? { ...candidate.partSkinIds } : {},
       abilitySlots: candidate.abilitySlots ?? { slot1: null, slot2: null, slot3: null, slot4: null },
       createdAt: Date.now(),
       updatedAt: Date.now()

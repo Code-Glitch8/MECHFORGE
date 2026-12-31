@@ -21,6 +21,7 @@ import { buildRealisticEnvironment } from '../game/textures';
 import { CombatVfxSystem } from '../game/vfxSystem';
 import type { ArenaId, GameSettings, LimbRuntimeState, MatchMode, MatchStanding, PartDamageState, PartRuntimeState, RobotDesign } from '../game/types';
 import { Crosshair, Pause, Play, RotateCcw, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
+import { RobotViewport } from './RobotViewport';
 
 export interface OnlineMatchSession {
   ws: WebSocket;
@@ -29,14 +30,17 @@ export interface OnlineMatchSession {
   roster: { id: string; name: string; color: string; design: RobotDesign }[];
 }
 
+export type MatchLifecycleState = 'IN_PROGRESS' | 'FINISHED' | 'RESULTS_ACKNOWLEDGED';
+
 interface ManualArenaViewProps {
+  matchId?: string;
   mode: MatchMode;
   arenaId: ArenaId;
   playerDesign: RobotDesign;
   playerName: string;
   settings: GameSettings;
   online?: OnlineMatchSession | null;
-  onFinished: (standings: MatchStanding[], credits: number, ratingDelta: number, duration: number) => void;
+  onFinished: (matchId: string, standings: MatchStanding[], credits: number, ratingDelta: number, duration: number) => void;
   onExit: () => void;
   onOpenGarage: () => void;
 }
@@ -97,6 +101,7 @@ interface HudData {
 }
 
 export function ManualArenaView({
+  matchId: propMatchId,
   mode,
   arenaId,
   playerDesign,
@@ -107,13 +112,30 @@ export function ManualArenaView({
   onExit,
   onOpenGarage
 }: ManualArenaViewProps) {
+  const generatedIdRef = useRef<string>(`prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
+  const effectiveMatchId = online?.matchId ?? propMatchId ?? generatedIdRef.current;
+
+  // Match-start snapshot & permanent lifecycle guard (survives WebGL re-renders & profile updates!)
+  const lifecycleMatchIdRef = useRef<string>('');
+  const lifecycleRef = useRef<MatchLifecycleState>('IN_PROGRESS');
+  const frozenDesignRef = useRef<RobotDesign>(playerDesign);
+  const frozenNameRef = useRef<string>(playerName);
+  const onFinishedRef = useRef(onFinished);
+  onFinishedRef.current = onFinished;
+
+  if (lifecycleMatchIdRef.current !== effectiveMatchId) {
+    lifecycleMatchIdRef.current = effectiveMatchId;
+    lifecycleRef.current = 'IN_PROGRESS';
+    frozenDesignRef.current = JSON.parse(JSON.stringify(playerDesign));
+    frozenNameRef.current = playerName;
+  }
+
   const containerRef = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
   const keysRef = useRef<Set<string>>(new Set());
   const mouseBtnRef = useRef({ primary: false, secondary: false });
   const aimRef = useRef({ yaw: Math.PI * 0.25, pitch: 0.06, locked: false, dragging: false, lastX: 0, lastY: 0 });
   const practiceSimRef = useRef<PracticeSimulation | null>(null);
-  const reportedRef = useRef(false);
   const latestNetSnapRef = useRef<any>(null);
   const netEventsRef = useRef<any[]>([]);
   const feedRef = useRef<string[]>([]);
@@ -121,22 +143,69 @@ export function ManualArenaView({
 
   const [paused, setPaused] = useState(false);
   const [hud, setHud] = useState<HudData | null>(null);
-  const [results, setResults] = useState<{ standings: MatchStanding[]; credits: number; ratingDelta: number } | null>(null);
+  const [results, setResults] = useState<{
+    matchId: string;
+    standings: MatchStanding[];
+    credits: number;
+    ratingDelta: number;
+    duration: number;
+    winnerDesign: RobotDesign;
+  } | null>(null);
 
+  const activeDesignSnap = frozenDesignRef.current;
+  const activeNameSnap = frozenNameRef.current;
   const arena = getArena(arenaId);
-  const stats = computeRobotStats(playerDesign);
-  const slots = ensureAbilitySlots(playerDesign);
+  const stats = computeRobotStats(activeDesignSnap);
+  const slots = ensureAbilitySlots(activeDesignSnap);
   const abMap = new Map(stats.availableAbilities.map((a) => [a.id, a]));
   const equippedAbilities = [slots.slot1, slots.slot2, slots.slot3, slots.slot4].map((id) => (id ? abMap.get(id) ?? null : null));
-  const primaryPart = playerDesign.parts.find((p) => p.slotRole === 'primary');
-  const secondaryPart = playerDesign.parts.find((p) => p.slotRole === 'secondary');
+  const primaryPart = activeDesignSnap.parts.find((p) => p.slotRole === 'primary');
+  const secondaryPart = activeDesignSnap.parts.find((p) => p.slotRole === 'secondary');
   const kb = settings.keybindings;
+
+  const finalizeMatchOnce = (standings: MatchStanding[], elapsed: number) => {
+    if (lifecycleRef.current !== 'IN_PROGRESS') return;
+    lifecycleRef.current = 'FINISHED';
+    pausedRef.current = true;
+    keysRef.current.clear();
+    mouseBtnRef.current.primary = false;
+    mouseBtnRef.current.secondary = false;
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch { /* ignore */ }
+    }
+    const myPlayerId = online?.yourId ?? 'local_player';
+    const me = standings.find((s) => s.playerId === myPlayerId);
+    const placement = me?.placement ?? standings.length;
+    const isFFA = mode === 'ffa_4p' || mode === 'private_ffa';
+    const credits = placement === 1 ? (isFFA ? 340 : 240) : placement === 2 ? 160 : 95;
+    const ratingDelta = mode === 'ranked_1v1' ? (placement === 1 ? 26 : -16) : 0;
+    const winnerId = standings[0]?.playerId;
+    const winnerRoster = online?.roster.find((r) => r.id === winnerId);
+    const winnerDesign = winnerRoster?.design ?? activeDesignSnap;
+
+    if (placement === 1) soundEngine.victory();
+    else soundEngine.defeat();
+
+    setPaused(false);
+    setResults({
+      matchId: effectiveMatchId,
+      standings: [...standings],
+      credits,
+      ratingDelta,
+      duration: elapsed,
+      winnerDesign
+    });
+    // Call progression callback exactly once (outside any React state updater!)
+    onFinishedRef.current(effectiveMatchId, standings, credits, ratingDelta, elapsed);
+    lifecycleRef.current = 'RESULTS_ACKNOWLEDGED';
+  };
 
   useEffect(() => { pausedRef.current = paused; }, [paused]);
 
-  // Listen to keyboard & mouse controls
+  // Listen to keyboard & mouse controls (disabled immediately once match finishes!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (lifecycleRef.current !== 'IN_PROGRESS') return;
       if (e.code === 'Escape') {
         if (document.pointerLockElement) document.exitPointerLock();
         setPaused((p) => !p);
@@ -148,6 +217,7 @@ export function ManualArenaView({
     const onKeyUp = (e: KeyboardEvent) => keysRef.current.delete(e.code);
 
     const onMouseDown = (e: MouseEvent) => {
+      if (lifecycleRef.current !== 'IN_PROGRESS') return;
       if ((e.target as HTMLElement)?.closest('button')) return;
       if (e.button === 0) mouseBtnRef.current.primary = true;
       if (e.button === 2) mouseBtnRef.current.secondary = true;
@@ -161,6 +231,7 @@ export function ManualArenaView({
       aimRef.current.dragging = false;
     };
     const onMouseMove = (e: MouseEvent) => {
+      if (lifecycleRef.current !== 'IN_PROGRESS') return;
       const sens = 0.0032 * (settings.mouseSensitivity || 1);
       const ySign = settings.invertY ? -1 : 1;
       if (document.pointerLockElement) {
@@ -203,8 +274,12 @@ export function ManualArenaView({
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'match_state' && msg.matchId === online.matchId) {
+          if (lifecycleRef.current !== 'IN_PROGRESS') return; // ignore duplicate finished snapshots!
           latestNetSnapRef.current = msg;
           if (Array.isArray(msg.events)) netEventsRef.current.push(...msg.events);
+          if (msg.finished && msg.standings) {
+            finalizeMatchOnce(msg.standings as MatchStanding[], msg.elapsed || 0);
+          }
         }
       } catch {
         // ignore
@@ -212,15 +287,19 @@ export function ManualArenaView({
     };
     online.ws.addEventListener('message', onMsg);
     return () => online.ws.removeEventListener('message', onMsg);
-  }, [online]);
+  }, [online, effectiveMatchId]);
 
-  // Main 3D render + input + simulation loop
+  // Main 3D render + input + simulation loop (decoupled from mutable playerDesign/profile updates!)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    reportedRef.current = false;
-    setResults(null);
-    feedRef.current = [];
+    // Clear stale results only when a genuinely new matchId mounts
+    setResults((prev) => (prev && prev.matchId === effectiveMatchId ? prev : null));
+    if (lifecycleRef.current === 'IN_PROGRESS') {
+      feedRef.current = [];
+      latestNetSnapRef.current = null;
+      netEventsRef.current = [];
+    }
 
     const renderer = new THREE.WebGLRenderer({ antialias: settings.graphicsQuality !== 'low' });
     renderer.setPixelRatio(settings.graphicsQuality === 'high' ? Math.min(window.devicePixelRatio, 2) : 1);
@@ -266,8 +345,8 @@ export function ManualArenaView({
     const vfx = new CombatVfxSystem(scene, settings.graphicsQuality, settings.reducedEffects);
     preloadRobotParts().catch(() => {});
 
-    // Local practice sim OR online rigs
-    const sim = online ? null : new PracticeSimulation(playerDesign, playerName, arenaId);
+    // Local practice sim OR online rigs (using frozen match-start snapshot!)
+    const sim = online ? null : new PracticeSimulation(activeDesignSnap, activeNameSnap, arenaId);
     practiceSimRef.current = sim;
     if (sim) aimRef.current.yaw = sim.player.facing;
 
@@ -470,7 +549,7 @@ export function ManualArenaView({
       let countdown = 0;
 
       if (sim) {
-        if (!pausedRef.current) sim.step(dt, inp);
+        if (!pausedRef.current && lifecycleRef.current === 'IN_PROGRESS') sim.step(dt, inp);
         for (const ev of sim.consumeEvents()) spawnVfx(ev);
         myActor = sim.player;
         allActors = sim.getAllActors();
@@ -480,10 +559,12 @@ export function ManualArenaView({
         elapsed = sim.elapsed;
         maxDuration = 999;
       } else if (online) {
-        netSendTimer += dt;
-        if (netSendTimer >= 0.033 && online.ws.readyState === 1) {
-          netSendTimer = 0;
-          online.ws.send(JSON.stringify({ type: 'input', matchId: online.matchId, playerId: online.yourId, input: inp }));
+        if (lifecycleRef.current === 'IN_PROGRESS') {
+          netSendTimer += dt;
+          if (netSendTimer >= 0.033 && online.ws.readyState === 1) {
+            netSendTimer = 0;
+            online.ws.send(JSON.stringify({ type: 'input', matchId: online.matchId, playerId: online.yourId, input: inp }));
+          }
         }
         const evs = netEventsRef.current.splice(0);
         for (const ev of evs) spawnVfx(ev);
@@ -497,15 +578,8 @@ export function ManualArenaView({
           elapsed = snap.elapsed || 0;
           maxDuration = snap.maxDuration || 150;
           countdown = snap.countdown || 0;
-          if (snap.finished && snap.standings && !reportedRef.current) {
-            reportedRef.current = true;
-            const me = (snap.standings as MatchStanding[]).find((s) => s.playerId === online.yourId);
-            const placement = me?.placement ?? 4;
-            const credits = placement === 1 ? (mode === 'ffa_4p' ? 340 : 240) : placement === 2 ? 160 : 95;
-            const ratingDelta = mode === 'ranked_1v1' ? (placement === 1 ? 26 : -16) : 0;
-            if (placement === 1) soundEngine.victory(); else soundEngine.defeat();
-            setResults({ standings: snap.standings, credits, ratingDelta });
-            onFinished(snap.standings, credits, ratingDelta, elapsed);
+          if (snap.finished && snap.standings && lifecycleRef.current === 'IN_PROGRESS') {
+            finalizeMatchOnce(snap.standings as MatchStanding[], elapsed);
           }
         }
       }
@@ -791,14 +865,14 @@ export function ManualArenaView({
       for (const r of rigs.values()) disposeObject(r.root);
       renderer.dispose();
     };
-  }, [arenaId, online, playerDesign, playerName, settings.graphicsQuality, settings.controllerEnabled, settings.reducedEffects]);
+  }, [effectiveMatchId, arenaId, online, settings.graphicsQuality, settings.controllerEnabled, settings.reducedEffects]);
 
   const pct = (v: number, m: number) => `${Math.max(0, Math.min(100, (v / Math.max(1, m)) * 100))}%`;
   const isFFA = mode === 'ffa_4p' || mode === 'private_ffa';
   const myId = online?.yourId ?? 'local_player';
 
   const requestLock = () => {
-    if (!paused && containerRef.current?.firstElementChild) {
+    if (!paused && !results && lifecycleRef.current === 'IN_PROGRESS' && containerRef.current?.firstElementChild) {
       try {
         const res = (containerRef.current.firstElementChild as HTMLElement).requestPointerLock?.() as unknown as Promise<void> | undefined;
         if (res && typeof res.catch === 'function') res.catch(() => {});
@@ -1120,56 +1194,87 @@ export function ManualArenaView({
         </div>
       )}
 
-      {/* Results Modal (1v1 & 1v1v1v1 FFA Standings) */}
-      {results && (
-        <div className="mf-modal-backdrop" onClick={(e) => e.stopPropagation()}>
-          <div className="mf-modal" style={{ maxWidth: 640 }}>
-            <div style={{ textAlign: 'center', marginBottom: 14 }}>
-              <Trophy size={30} color="#e5be4f" style={{ marginBottom: 6 }} />
-              <h2 className="font-display" style={{ fontSize: 28, fontWeight: 700 }}>
-                {results.standings.find((s) => s.playerId === myId)?.placement === 1 ? 'VICTORY — #1' : `FINISHED #${results.standings.find((s) => s.playerId === myId)?.placement ?? '-'}`}
-              </h2>
-              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                {mode === 'ranked_1v1' ? 'Ranked 1v1 (local player-reported rating)' : mode.toUpperCase()} • {arena.name}
-              </div>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
-              {results.standings.map((s) => (
-                <div key={s.playerId} className="mf-surface" style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderLeft: s.playerId === myId ? '3px solid #ffb83d' : undefined }}>
-                  <div>
-                    <b className="font-mono" style={{ marginRight: 10, color: s.placement === 1 ? '#ffb83d' : 'var(--text-muted)' }}>#{s.placement}</b>
-                    <b>{s.name}</b>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 8 }}>{s.robotName}</span>
+      {/* Persistent AAA Esports Victory / Defeat Results Showcase */}
+      {results && (() => {
+        const myStanding = results.standings.find((s) => s.playerId === myId);
+        const isVictory = myStanding?.placement === 1;
+        return (
+          <div className="mf-modal-backdrop" onClick={(e) => e.stopPropagation()} style={{ background: isVictory ? 'radial-gradient(circle at 50% 25%, rgba(245,166,35,0.22) 0%, rgba(5,8,14,0.92) 70%)' : 'radial-gradient(circle at 50% 25%, rgba(217,76,76,0.2) 0%, rgba(5,8,14,0.94) 70%)' }}>
+            <div className="mf-modal mf-results-card" style={{ maxWidth: 820, borderTop: `3px solid ${isVictory ? '#ffb83d' : '#e05252'}` }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 18, alignItems: 'center' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ height: 240, borderRadius: 6, overflow: 'hidden', border: `1px solid ${isVictory ? 'rgba(255,184,61,0.5)' : 'rgba(224,82,82,0.4)'}`, background: '#111a26' }}>
+                    <RobotViewport design={results.winnerDesign} showHangar={false} cameraPreset="inspect" autoRotate graphicsQuality={settings.graphicsQuality} />
                   </div>
-                  <div className="font-mono" style={{ fontSize: 11, display: 'flex', gap: 14 }}>
-                    <span>K: {s.kills}</span>
-                    <span>DMG: {s.damageDealt}</span>
-                    <span>{s.eliminated ? 'OUT' : `${s.remainingHp} HP`}</span>
+                  <div className="mf-surface" style={{ padding: '7px 10px', textAlign: 'center', fontSize: 11 }}>
+                    <div className="mf-section-label" style={{ fontSize: 9 }}>MATCH CHAMPION</div>
+                    <div className="font-display" style={{ fontSize: 14, fontWeight: 700, color: '#ffb83d' }}>{results.standings[0]?.name}</div>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{results.standings[0]?.robotName}</div>
                   </div>
                 </div>
-              ))}
-            </div>
-            <div className="mf-surface" style={{ padding: 12, textAlign: 'center', marginBottom: 16, display: 'flex', justifyContent: 'center', gap: 28 }}>
-              <div>
-                <div className="mf-section-label">Credits Earned</div>
-                <div className="font-mono" style={{ fontSize: 18, fontWeight: 700, color: '#f2c057' }}>+{results.credits} CR</div>
-              </div>
-              {results.ratingDelta !== 0 && (
+
                 <div>
-                  <div className="mf-section-label">Local Rating</div>
-                  <div className="font-mono" style={{ fontSize: 18, fontWeight: 700, color: results.ratingDelta > 0 ? '#67d9a3' : '#f28585' }}>
-                    {results.ratingDelta > 0 ? `+${results.ratingDelta}` : results.ratingDelta}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                    <Trophy size={28} color={isVictory ? '#ffb83d' : '#e05252'} />
+                    <div>
+                      <div className="mf-section-label" style={{ fontSize: 9, color: isVictory ? '#ffb83d' : '#f28585' }}>
+                        {isVictory ? 'OPERATION COMPLETE • MATCH LOCKED' : 'DEFEAT • MATCH COMPLETE'}
+                      </div>
+                      <h2 className="font-display" style={{ fontSize: 30, fontWeight: 700, letterSpacing: '0.08em', lineHeight: 1.05, color: isVictory ? '#ffe29a' : '#f4f7fb' }}>
+                        {isVictory ? 'VICTORY — #1' : `FINISHED #${myStanding?.placement ?? '-'}`}
+                      </h2>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 12 }}>
+                    {mode === 'ranked_1v1' ? 'Ranked 1v1 (local rating)' : mode.replace('_', ' ').toUpperCase()} • {arena.name} • {results.duration.toFixed(1)}s • ID <span className="font-mono">{results.matchId}</span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                    {results.standings.map((s) => (
+                      <div key={s.playerId} className="mf-surface" style={{ padding: '9px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderLeft: s.playerId === myId ? `3px solid ${isVictory ? '#ffb83d' : '#38bdf8'}` : '3px solid transparent' }}>
+                        <div>
+                          <b className="font-mono" style={{ marginRight: 10, color: s.placement === 1 ? '#ffb83d' : 'var(--text-muted)' }}>#{s.placement}</b>
+                          <b>{s.name}{s.playerId === myId ? ' (YOU)' : ''}</b>
+                          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 8 }}>{s.robotName}</span>
+                        </div>
+                        <div className="font-mono" style={{ fontSize: 11, display: 'flex', gap: 14 }}>
+                          <span>K: {s.kills}</span>
+                          <span>DMG: {s.damageDealt}</span>
+                          <span>{s.eliminated ? 'OUT' : `${s.remainingHp} HP`}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mf-surface" style={{ padding: 12, marginBottom: 14, display: 'grid', gridTemplateColumns: results.ratingDelta !== 0 ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)', gap: 10, textAlign: 'center' }}>
+                    <div>
+                      <div className="mf-section-label" style={{ fontSize: 9 }}>Credits Awarded</div>
+                      <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, color: '#f2c057' }}>+{results.credits} CR</div>
+                    </div>
+                    <div>
+                      <div className="mf-section-label" style={{ fontSize: 9 }}>Damage / KOs</div>
+                      <div className="font-mono" style={{ fontSize: 18, fontWeight: 700, color: '#8cd8f5' }}>{myStanding?.damageDealt ?? 0} / {myStanding?.kills ?? 0}</div>
+                    </div>
+                    {results.ratingDelta !== 0 && (
+                      <div>
+                        <div className="mf-section-label" style={{ fontSize: 9 }}>Rating Change</div>
+                        <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, color: results.ratingDelta > 0 ? '#67d9a3' : '#f28585' }}>
+                          {results.ratingDelta > 0 ? `+${results.ratingDelta}` : results.ratingDelta}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                    <button className="mf-btn mf-btn-cyan" onClick={onOpenGarage}><Wrench size={14} /> Return to Garage</button>
+                    <button className="mf-btn mf-btn-primary" onClick={onExit}>Return to Battle Hub</button>
                   </div>
                 </div>
-              )}
-            </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button className="mf-btn mf-btn-cyan" onClick={onOpenGarage}><Wrench size={14} /> Garage</button>
-              <button className="mf-btn mf-btn-primary" onClick={onExit}>Return to Battle Hub</button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

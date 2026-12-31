@@ -13,12 +13,15 @@ import {
   subscribeRobotPartsReady,
   type RobotRig
 } from '../game/meshFactory';
+import { applySkinToComponentObject } from '../game/skinRenderer';
+import { getSkin } from '../game/skins';
 import { buildRealisticEnvironment } from '../game/textures';
 import type { RobotDesign } from '../game/types';
 
 interface RobotViewportProps {
   design?: RobotDesign;
   previewComponentId?: string | null;
+  previewSkinId?: string | null;
   ghostComponentId?: string | null;
   ghostMountId?: string | null;
   ghostCompatible?: boolean;
@@ -34,6 +37,7 @@ interface RobotViewportProps {
 export function RobotViewport({
   design,
   previewComponentId,
+  previewSkinId,
   ghostComponentId,
   ghostMountId,
   ghostCompatible = true,
@@ -48,6 +52,7 @@ export function RobotViewport({
   const containerRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<RobotRig | null>(null);
   const ghostMeshRef = useRef<THREE.Object3D | null>(null);
+  const hiddenReplacedObjRef = useRef<THREE.Object3D | null>(null);
   const previewMeshRef = useRef<THREE.Object3D | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const hangarRef = useRef<HangarHandles | null>(null);
@@ -237,6 +242,10 @@ export function RobotViewport({
         disposeObject(rigRef.current.root);
         rigRef.current = null;
       }
+      if (hiddenReplacedObjRef.current) {
+        hiddenReplacedObjRef.current.visible = true;
+        hiddenReplacedObjRef.current = null;
+      }
       if (ghostMeshRef.current) {
         ghostMeshRef.current.parent?.remove(ghostMeshRef.current);
         disposeObject(ghostMeshRef.current);
@@ -258,6 +267,10 @@ export function RobotViewport({
     if (!scene) return;
 
     if (rigRef.current) {
+      if (hiddenReplacedObjRef.current) {
+        hiddenReplacedObjRef.current.visible = true;
+        hiddenReplacedObjRef.current = null;
+      }
       scene.remove(rigRef.current.root);
       disposeObject(rigRef.current.root);
       rigRef.current = null;
@@ -270,6 +283,10 @@ export function RobotViewport({
 
     if (previewComponentId) {
       const m = buildComponentMesh(previewComponentId);
+      const sk = previewSkinId ? getSkin(previewSkinId) : undefined;
+      if (sk && sk.componentId === previewComponentId) {
+        applySkinToComponentObject(m, sk);
+      }
       const box = new THREE.Box3().setFromObject(m);
       const size = new THREE.Vector3();
       const center = new THREE.Vector3();
@@ -294,11 +311,16 @@ export function RobotViewport({
       rigRef.current = rig;
       if (controlsRef.current) controlsRef.current.target.set(0, rig.baseGroundOffset + (showHangar ? 0.35 : 0.05), 0);
     }
-  }, [design, previewComponentId, showHangar, partsTick]);
+  }, [design, previewComponentId, previewSkinId, showHangar, partsTick]);
 
-  // Mount / update transparent Ghost Component Preview right on the equipped robot!
+  // Mount / update transparent Ghost Component Preview and HIDE the replaced equipped part!
   useEffect(() => {
     const rig = rigRef.current;
+    // Always restore any previously hidden part before applying a new preview or clearing
+    if (hiddenReplacedObjRef.current) {
+      hiddenReplacedObjRef.current.visible = true;
+      hiddenReplacedObjRef.current = null;
+    }
     if (ghostMeshRef.current) {
       ghostMeshRef.current.parent?.remove(ghostMeshRef.current);
       disposeObject(ghostMeshRef.current);
@@ -308,8 +330,8 @@ export function RobotViewport({
 
     const gDef = getComponent(ghostComponentId);
     const chassisDef = getComponent(design.chassisId);
-    const ghostColor = !ghostCompatible ? '#ff5252' : ghostReplacing ? '#ffb038' : '#38e8ff';
-    const ghost = buildGhostComponentMesh(ghostComponentId, ghostColor, 0.38);
+    const ghostColor = !ghostCompatible ? '#ff5252' : ghostReplacing ? '#38e8ff' : '#38e8ff';
+    const ghost = buildGhostComponentMesh(ghostComponentId, ghostColor, 0.42);
 
     // Choose the exact compatible mount location on the current chassis
     let targetMountId = ghostMountId;
@@ -329,25 +351,46 @@ export function RobotViewport({
       ghost.position.set(2.9, 0.8, 0.6);
       rig.bodyGroup.add(ghost);
     } else if (targetMountId === 'core' || gDef.category === 'chassis') {
-      ghost.position.set(0, 0.52, 0);
-      ghost.scale.setScalar(1.03);
-      rig.bodyGroup.add(ghost);
-    } else if (targetMountId === 'movement' || gDef.category === 'movement') {
+      const oldCore = rig.mountGroups.get('core');
+      if (oldCore) {
+        oldCore.visible = false;
+        hiddenReplacedObjRef.current = oldCore;
+      }
       ghost.position.set(0, 0, 0);
-      ghost.scale.setScalar(1.02);
+      ghost.scale.setScalar(1.0);
+      rig.torsoGroup.add(ghost);
+    } else if (targetMountId === 'movement' || gDef.category === 'movement') {
+      const oldMov = rig.mountGroups.get('movement');
+      if (oldMov) {
+        oldMov.visible = false;
+        hiddenReplacedObjRef.current = oldMov;
+      }
+      ghost.position.set(0, 0, 0);
+      ghost.scale.setScalar(1.0);
       rig.bodyGroup.add(ghost);
     } else {
+      const oldSlot = rig.mountGroups.get(targetMountId);
+      if (oldSlot) {
+        oldSlot.visible = false;
+        hiddenReplacedObjRef.current = oldSlot;
+      }
       const mp = chassisDef.mountPoints?.find((m) => m.id === targetMountId);
       const pos = mp?.position ?? [0, 1.1, 0];
-      ghost.position.set(pos[0], pos[1], pos[2]);
+      ghost.position.set(pos[0], pos[1] - 0.52, pos[2]);
       if (mp?.rotation) ghost.rotation.set(mp.rotation[0], mp.rotation[1], mp.rotation[2]);
-      if (targetMountId === 'secondary') ghost.scale.set(-1.04, 1.04, 1.04);
-      else if (gDef.category === 'enhancement') ghost.scale.setScalar(0.92);
-      else ghost.scale.setScalar(1.04); // slight margin so outline clearly frames replacement parts
-      rig.bodyGroup.add(ghost);
+      if (targetMountId === 'secondary') ghost.scale.set(-1.0, 1.0, 1.0);
+      else if (gDef.category === 'enhancement') ghost.scale.setScalar(0.88);
+      else ghost.scale.setScalar(1.0);
+      rig.torsoGroup.add(ghost);
     }
 
     ghostMeshRef.current = ghost;
+    return () => {
+      if (hiddenReplacedObjRef.current) {
+        hiddenReplacedObjRef.current.visible = true;
+        hiddenReplacedObjRef.current = null;
+      }
+    };
   }, [design, previewComponentId, ghostComponentId, ghostMountId, ghostCompatible, ghostReplacing, partsTick]);
 
   return (

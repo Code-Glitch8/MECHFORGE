@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { getChassisWeightProfile, getWeaponAnimProfile } from './balance';
 import { getComponent } from './catalog';
 import { cloneModelDeep, loadGLB } from './gltfLoader';
+import { applySkinToComponentObject, type SkinMaterialPack } from './skinRenderer';
+import { resolveSkin } from './skins';
 import { getArmorPBRSet, getBrushedSteelPBRSet, getCarbonPBRSet, getCeramicPBRSet, getTreadTexture } from './textures';
 import type { InstalledPart, LimbRuntimeState, PartDamageState, PartRuntimeState, RobotDesign } from './types';
 
@@ -93,6 +95,7 @@ export interface RobotRig {
   baseGroundOffset: number;
   hoverAmplitude: number;
   chassisMaterials: THREE.MeshStandardMaterial[];
+  skinPacks: SkinMaterialPack[];
   totalMass: number;
   anim: RigAnimState;
 }
@@ -706,7 +709,14 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
   const chassisDef = getComponent(design.chassisId);
   const torsoGroup = new THREE.Group();
   torsoGroup.position.set(0, 0.52, 0);
+  const chassisPart = design.parts.find((p) => p.slotRole === 'chassis');
   const chassisRes = buildComponentMeshDetailed(chassisDef.id, ctx);
+  const skinPacks: SkinMaterialPack[] = [];
+  if (chassisPart) {
+    const chSkin = resolveSkin(design.partSkinIds?.[chassisPart.uid], chassisDef.id);
+    const chPack = applySkinToComponentObject(chassisRes.group, chSkin, ctx);
+    if (chPack) skinPacks.push(chPack);
+  }
   torsoGroup.add(chassisRes.group);
   bodyGroup.add(torsoGroup);
 
@@ -748,6 +758,9 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
       movementKind = def.id;
       slotGroup.position.set(part.offset?.[0] ?? 0, part.offset?.[1] ?? 0, part.offset?.[2] ?? 0);
       const res = buildComponentMeshDetailed(def.id, ctx);
+      const mSkin = resolveSkin(design.partSkinIds?.[part.uid], def.id);
+      const mPack = applySkinToComponentObject(res.group, mSkin, ctx);
+      if (mPack) skinPacks.push(mPack);
       slotGroup.add(res.group);
       bodyGroup.add(slotGroup);
       partMeshes.set(part.uid, res.meshes);
@@ -773,6 +786,9 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
 
     if (def.category === 'enhancement') {
       const res = buildComponentMeshDetailed(def.id, ctx);
+      const eSkin = resolveSkin(design.partSkinIds?.[part.uid], def.id);
+      const ePack = applySkinToComponentObject(res.group, eSkin, ctx);
+      if (ePack) skinPacks.push(ePack);
       res.group.scale.setScalar(0.88);
       slotGroup.add(res.group);
       torsoGroup.add(slotGroup);
@@ -786,6 +802,9 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     if (def.id === 'directional_shield' || def.id === 'bastion_arc_bulwark') hasDirectionalShield = true;
 
     const res = buildComponentMeshDetailed(def.id, ctx);
+    const pSkin = resolveSkin(design.partSkinIds?.[part.uid], def.id);
+    const pPack = applySkinToComponentObject(res.group, pSkin, ctx);
+    if (pPack) skinPacks.push(pPack);
     partMeshes.set(part.uid, res.meshes);
     partRadars.set(part.uid, res.radars);
 
@@ -824,7 +843,11 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
       const mirrorGroup = new THREE.Group();
       mirrorGroup.position.set(-slotGroup.position.x, slotGroup.position.y, slotGroup.position.z);
       mirrorGroup.rotation.set(slotGroup.rotation.x, -slotGroup.rotation.y, -slotGroup.rotation.z);
-      mirrorGroup.add(buildComponentMesh(def.id, ctx));
+      const mirMesh = buildComponentMesh(def.id, ctx);
+      const mirSkin = resolveSkin(design.partSkinIds?.[part.uid], def.id);
+      const mirPack = applySkinToComponentObject(mirMesh, mirSkin, ctx);
+      if (mirPack) skinPacks.push(mirPack);
+      mirrorGroup.add(mirMesh);
       torsoGroup.add(mirrorGroup);
     }
   }
@@ -893,6 +916,7 @@ export function buildRobotRig(design: RobotDesign, teamTint?: string): RobotRig 
     baseGroundOffset,
     hoverAmplitude,
     chassisMaterials: [primary, secondary, accent],
+    skinPacks,
     totalMass,
     anim: makeAnimState()
   };
@@ -1280,6 +1304,19 @@ export function animateRobotRig(
   for (const fl of rig.thrusterFlames) {
     const sc = 0.75 + Math.sin(time * 28 + fl.id) * 0.22 + moveFactor * 0.65 + (airborne ? 0.72 : 0) + (boosting || ramActive ? 1.15 : 0);
     fl.scale.set(1, sc, 1);
+  }
+
+  // Subtle living shimmer/pulse on Mythical & Legendary equipped skins
+  for (let i = 0; i < rig.skinPacks.length; i++) {
+    const sp = rig.skinPacks[i];
+    if (sp.fxKind === 'plasma') {
+      sp.primary.emissiveIntensity = sp.baseEmissive * (0.85 + Math.sin(time * 3.4 + i) * 0.28);
+      sp.glow.emissiveIntensity = 1.65 + Math.sin(time * 4.2 + i) * 0.45;
+    } else if (sp.fxKind === 'pulse') {
+      sp.primary.emissiveIntensity = sp.baseEmissive * (0.9 + Math.sin(time * 2.2 + i) * 0.22);
+    } else if (sp.fxKind === 'shimmer') {
+      sp.primary.emissiveIntensity = sp.baseEmissive * (0.92 + Math.sin(time * 1.6 + i * 0.7) * 0.16);
+    }
   }
 
   // Shield overlays ONLY visible when genuinely active
