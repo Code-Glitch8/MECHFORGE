@@ -22,6 +22,7 @@ import {
   Users,
   X
 } from 'lucide-react';
+import { RankBadge } from './RankBadge';
 import { RobotViewport } from './RobotViewport';
 
 // =========================================================================
@@ -162,6 +163,13 @@ export function RankingsView({ profile }: { profile: PlayerProfile }) {
         <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
           Stored locally in encrypted browser storage. Ratings are player-reported for Ranked 1v1 matchmaking and are <b>not</b> independently verified global rankings.
         </p>
+      </div>
+
+      <div className="mf-panel" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
+        <RankBadge rating={profile.localRating} size={64} showLabel />
+        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+          Climb from <b>Prototype</b> → <b>Bronze</b> → <b>Steel</b> → <b>Cobalt</b> → <b>Titanium</b> → <b>Apex</b> in Ranked 1v1 matches (local profile rating).
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 18 }}>
@@ -324,9 +332,19 @@ export function ProfileView({
             </div>
           </div>
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <span className="mf-badge mf-tag-ok"><ShieldCheck size={12} /> ENCRYPTED LOCAL PROFILE</span>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{getLocalRankLabel(profile.localRating)}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <RankBadge rating={profile.localRating} size={56} />
+          <div style={{ textAlign: 'right' }}>
+            <span className="mf-badge mf-tag-ok"><ShieldCheck size={12} /> ENCRYPTED LOCAL PROFILE</span>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>{getLocalRankLabel(profile.localRating)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mf-panel" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
+        <RankBadge rating={profile.localRating} size={64} showLabel />
+        <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+          Climb from <b>Prototype</b> → <b>Bronze</b> → <b>Steel</b> → <b>Cobalt</b> → <b>Titanium</b> → <b>Apex</b> in Ranked 1v1 matches (local profile rating).
         </div>
       </div>
 

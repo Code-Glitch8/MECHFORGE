@@ -9,6 +9,7 @@ import {
   saveEncryptedProfile
 } from './game/cryptoStore';
 import { migrateRobotDesign } from './game/profileMigrations';
+import { didRankUp } from './game/ranks';
 import { SKINS } from './game/skins';
 import { computeRobotStats, equipPartOnDesign } from './game/stats';
 import type {
@@ -381,10 +382,17 @@ export function App() {
     const nextFfaWins = cur.ffaWins + (isFFA && won ? 1 : 0);
     const nextDmg = cur.totalDamage + (me?.damageDealt ?? 0);
 
+    const nextRating = Math.max(800, cur.localRating + ratingDelta);
+    const rankCheck = didRankUp(cur.localRating, nextRating);
+    const nextRankKey = rankCheck.rankedUp
+      ? `${rankCheck.next.tier.id}_${rankCheck.next.division || 'apex'}`
+      : cur.lastRankKey;
+
     commitProfile({
       ...cur,
       credits: cur.credits + credits,
-      localRating: Math.max(800, cur.localRating + ratingDelta),
+      localRating: nextRating,
+      lastRankKey: nextRankKey,
       matchesPlayed: nextMatches,
       wins: nextWins,
       losses: nextLosses,
@@ -447,6 +455,8 @@ export function App() {
             arenaId={activeMatch.arenaId}
             playerDesign={activeRobot}
             playerName={profile.username}
+            initialRating={profile.localRating}
+            lastRankKey={profile.lastRankKey}
             settings={profile.settings}
             online={activeMatch.online}
             onUpdateSettings={handleUpdateSettings}

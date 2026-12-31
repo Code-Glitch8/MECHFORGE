@@ -11,6 +11,7 @@
  *   * Real firing events carrying weapon ID, UID, slot/mount, direction & recoil strength
  */
 
+import { getAbilityAnimSpec } from './abilityAnims';
 import { getArena } from './arenas';
 import { getWeaponAnimProfile, MECH_BALANCE } from './balance';
 import { getComponent } from './catalog';
@@ -37,6 +38,7 @@ export interface PlayerInputState {
   firePrimary: boolean;
   fireSecondary: boolean;
   jump: boolean;
+  descend?: boolean;
   boost: boolean;
   ability1: boolean;
   ability2: boolean;
@@ -163,6 +165,16 @@ export interface CombatActor {
   movementDisabled: boolean;
   hasRadarLive: boolean;
   recoil: number;
+  fireStanceTimer: number;
+  aimStanceBlend: number;
+  activeAbilityAnim: {
+    kind: AbilityDef['kind'];
+    elapsed: number;
+    duration: number;
+    restrictionLeft: number;
+    moveSpeedMult: number;
+    allowRun: boolean;
+  } | null;
   kills: number;
   damageDealt: number;
   damageTaken: number;
@@ -591,6 +603,9 @@ export function createActor(
     movementDisabled: false,
     hasRadarLive: baseStats.hasRadar,
     recoil: 0,
+    fireStanceTimer: 0,
+    aimStanceBlend: 0,
+    activeAbilityAnim: null,
     kills: 0,
     damageDealt: 0,
     damageTaken: 0,
@@ -628,6 +643,16 @@ function updateActorTimers(a: CombatActor, dt: number) {
   a.secondaryCd = Math.max(0, a.secondaryCd - dt * cdRate);
   for (let i = 0; i < 4; i++) a.abilityCds[i] = Math.max(0, a.abilityCds[i] - dt * cdRate);
   a.recoil = Math.max(0, a.recoil - dt * 5 * (1 / Math.max(0.4, a.stats.modifiers.recoilMult)));
+  a.fireStanceTimer = Math.max(0, a.fireStanceTimer - dt);
+  const aimTarget = a.fireStanceTimer > 0 ? 1 : 0;
+  a.aimStanceBlend += (aimTarget - a.aimStanceBlend) * Math.min(1, dt * (aimTarget > a.aimStanceBlend ? 12 : 6.5));
+  if (a.activeAbilityAnim) {
+    a.activeAbilityAnim.elapsed += dt;
+    a.activeAbilityAnim.restrictionLeft = Math.max(0, a.activeAbilityAnim.restrictionLeft - dt);
+    if (a.activeAbilityAnim.elapsed >= a.activeAbilityAnim.duration) {
+      a.activeAbilityAnim = null;
+    }
+  }
 
   const regen = a.stats.energyRegen * (a.overdriveTimer > 0 ? 1.35 : 1);
   a.energy = Math.min(a.maxEnergy, a.energy + regen * dt);
@@ -1015,8 +1040,10 @@ function applyManualControl(
     wishZ /= wishMag;
   }
 
-  // Boosting (Shift)
-  const canBoost = input.boost && wishMag > 0.1 && a.energy > 6 && !a.overheated && a.anchorTimer <= 0;
+  // Boosting (Shift) — disabled while actively aiming/firing or restricted by stationary ability
+  const abRestrict = a.activeAbilityAnim && a.activeAbilityAnim.restrictionLeft > 0 ? a.activeAbilityAnim : null;
+  const allowRunNow = (!abRestrict || abRestrict.allowRun) && a.aimStanceBlend < 0.35;
+  const canBoost = input.boost && allowRunNow && wishMag > 0.1 && a.energy > 6 && !a.overheated && a.anchorTimer <= 0;
   a.boostActive = canBoost;
   if (canBoost) {
     a.energy = Math.max(0, a.energy - 18 * dt);
@@ -1098,7 +1125,9 @@ function applyManualControl(
   else if (a.staggerTimer > 0) terrainMult *= 0.58; // keeps control responsive during brief knockback!
 
   const freezeMult = 1 - a.freezeBuild * 0.36;
-  const mult = terrainMult * freezeMult * (a.slowTimer > 0 ? 0.66 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.46 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
+  const aimSpeedMult = 1 - a.aimStanceBlend * 0.24; // Smooth Run -> Aiming stance speed blend (~0.76x while shooting)
+  const abilSpeedMult = abRestrict ? abRestrict.moveSpeedMult : 1.0;
+  const mult = terrainMult * freezeMult * aimSpeedMult * abilSpeedMult * (a.slowTimer > 0 ? 0.66 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.46 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
   const maxSpd = a.stats.movementSpeed * mult;
   const accel = a.stats.acceleration * (a.y > 0.3 ? 0.7 * a.stats.modifiers.airHandlingMult : 1) * mult;
 
@@ -1125,17 +1154,22 @@ function applyManualControl(
     }
   }
 
-  // Jump / Jetpack vertical lift (Space)
-  if (input.jump && a.anchorTimer <= 0) {
-    if (a.stats.canFly) {
-      if (a.energy > 3) {
-        a.vy = Math.min(15, a.vy + 28 * dt);
-        a.energy = Math.max(0, a.energy - 10 * dt);
-      }
-    } else if (grounded && a.jumpCd <= 0) {
-      a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.stats.jumpPower * 1.15);
-      a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
+  // Jump / Smooth Flight Climb (Space) & Descend (Ctrl / C)
+  const ceilY = Math.max(24, a.stats.flightCeiling || 28);
+  const climbing = a.stats.canFly && input.jump && a.anchorTimer <= 0 && a.energy > 2;
+  const descending = a.stats.canFly && Boolean(input.descend) && a.anchorTimer <= 0;
+  if (a.stats.canFly) {
+    if (climbing) {
+      const headroom = Math.max(0, ceilY - a.y);
+      const climbCap = headroom < 4.5 ? Math.max(0.2, headroom * 3.4) : 16.5;
+      a.vy = Math.min(climbCap, a.vy + 34 * dt);
+      a.energy = Math.max(0, a.energy - 8.5 * dt);
+    } else if (descending) {
+      a.vy = Math.max(-15.5, a.vy - 30 * dt);
     }
+  } else if (input.jump && a.anchorTimer <= 0 && grounded && a.jumpCd <= 0) {
+    a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.stats.jumpPower * 1.15);
+    a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
   }
 
   const prevVy = a.vy;
@@ -1152,14 +1186,24 @@ function applyManualControl(
 
   const supportY = sampleSupportHeight(a.x, a.z, a.y, arena);
   if (a.stats.canFly) {
-    a.vy -= 8.0 * dt;
-    a.vy *= Math.pow(0.32, dt);
+    // True zero-bounce inertial hover damping on release (world-datum ceiling, NEVER snaps to supportY + 12!)
+    if (!climbing && !descending) {
+      if (a.energy <= 2 && a.y > supportY + 0.25) {
+        a.vy = Math.max(-6, a.vy - 4.2 * dt); // gentle power-loss glide
+      } else {
+        a.vy *= Math.pow(0.055, dt);
+        if (Math.abs(a.vy) < 0.14) a.vy = 0;
+      }
+    }
     if (a.y < supportY) {
       if (a.wasAirborne && prevVy < -4.5) events.push({ kind: 'land', actorId: a.id, x: a.x, y: supportY, z: a.z, color: '#cfe0f0', impactVy: Math.abs(prevVy) });
       a.y = supportY;
       a.vy = Math.max(0, a.vy);
     }
-    a.y = Math.min(a.y, supportY + 12.0);
+    if (a.y > ceilY) {
+      a.y = ceilY;
+      if (a.vy > 0) a.vy = 0;
+    }
   } else {
     if (a.y > supportY || a.vy > 0) a.vy -= 26 * dt;
     if (a.y <= supportY) {
@@ -1275,6 +1319,8 @@ function fireManualWeapon(
 
   const animProf = getWeaponAnimProfile(def.weaponKind, def.isMelee, dmg);
   a.recoil = Math.min(1.2, a.recoil + (animProf.recoilKick * 1.4) * a.stats.modifiers.recoilMult);
+  // Smooth Run -> Aiming transition on firing!
+  a.fireStanceTimer = Math.max(a.fireStanceTimer, 0.48);
 
   const spread = ((def.spread ?? 0.04) + (Math.hypot(a.vx, a.vz) > 5 ? 0.035 : 0)) * a.stats.modifiers.spreadMult;
   const yaw = a.facing + (Math.random() - 0.5) * spread;
@@ -1335,18 +1381,21 @@ function fireManualWeapon(
 
   const spd = def.projectileSpeed ?? 44;
   const count = def.weaponKind === 'burst' ? 3 : def.weaponKind === 'rocket' ? 2 : 1;
+  const isBomb = def.weaponKind === 'bomb';
   for (let i = 0; i < count; i++) {
     const off = (i - (count - 1) / 2) * 0.055;
     projectiles.push({
       id: nextId(), ownerId: a.id, kind: def.weaponKind ?? 'pulse',
       x: mx, y: my, z: mz,
-      vx: Math.sin(yaw + off) * spd, vy: dy * spd, vz: Math.cos(yaw + off) * spd,
+      vx: Math.sin(yaw + off) * spd * Math.cos(pitch),
+      vy: dy * spd + (isBomb ? 9.5 : 0),
+      vz: Math.cos(yaw + off) * spd * Math.cos(pitch),
       damage: dmg / (count > 1 ? count * 0.72 : 1),
       knockback: animProf.knockbackImpulse / (count > 1 ? 1.4 : 1),
-      life: def.weaponKind === 'disc' ? 2.5 : 1.8,
+      life: def.weaponKind === 'disc' ? 2.5 : isBomb ? 3.4 : 1.8,
       color: def.colorAccent,
       bounces: def.weaponKind === 'disc' ? 3 : 0,
-      aoeRadius: def.aoeRadius ?? 0
+      aoeRadius: def.aoeRadius ?? (isBomb ? 6.5 : 0)
     });
   }
 }
@@ -1376,6 +1425,18 @@ function activateManualAbility(
   const dirX = Math.hypot(wishX, wishZ) > 0.1 ? wishX : fx;
   const dirZ = Math.hypot(wishX, wishZ) > 0.1 ? wishZ : fz;
 
+  const animSpec = getAbilityAnimSpec(ab.kind);
+  a.activeAbilityAnim = {
+    kind: ab.kind,
+    elapsed: 0,
+    duration: animSpec.animDuration,
+    restrictionLeft: animSpec.restrictionSec,
+    moveSpeedMult: animSpec.moveSpeedMult,
+    allowRun: animSpec.allowRun
+  };
+  if (!animSpec.allowRun) {
+    a.fireStanceTimer = Math.max(a.fireStanceTimer, animSpec.restrictionSec);
+  }
   events.push({ kind: 'special', actorId: a.id, x: a.x, y: a.y + 1.8, z: a.z, color: ab.color, text: ab.name });
 
   switch (ab.kind) {
@@ -1449,9 +1510,38 @@ function stepProjectilesAndFields(
     const p = projectiles[i];
     p.life -= dt;
     if (p.life <= 0) { projectiles.splice(i, 1); continue; }
+    if (p.kind === 'bomb') {
+      p.vy -= 18 * dt;
+    }
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.z += p.vz * dt;
+
+    // Ground/deck impact detonation for parabolic bomb shells
+    if (p.kind === 'bomb') {
+      const groundY = sampleSupportHeight(p.x, p.z, p.y + 0.5, arena);
+      if (p.y <= groundY + 0.35) {
+        const attacker = actors.find((a) => a.id === p.ownerId) ?? null;
+        events.push({ kind: 'explosion', x: p.x, y: groundY + 0.45, z: p.z, color: p.color, radius: p.aoeRadius });
+        events.push({ kind: 'shockwave', x: p.x, y: groundY + 0.28, z: p.z, color: p.color, radius: p.aoeRadius * 1.15 });
+        for (const splash of actors) {
+          if (!splash.alive || splash.id === p.ownerId) continue;
+          const sd = Math.hypot(splash.x - p.x, splash.z - p.z);
+          if (sd < p.aoeRadius + 1.8 && Math.abs(splash.y - groundY) < p.aoeRadius + 2.5) {
+            const falloff = clamp(1 - sd / (p.aoeRadius + 2.2), 0.32, 1.0);
+            applyDamage(splash, p.damage * falloff, attacker, p.color, events, false, {
+              hitX: p.x, hitY: groundY + 0.8, hitZ: p.z,
+              dirX: (splash.x - p.x) / Math.max(0.1, sd),
+              dirZ: (splash.z - p.z) / Math.max(0.1, sd),
+              knockback: Math.abs(p.knockback) * falloff * 1.1,
+              isAoe: true
+            });
+          }
+        }
+        projectiles.splice(i, 1);
+        continue;
+      }
+    }
 
     const rDist = Math.hypot(p.x, p.z);
     if (rDist > arena.radius - 0.6 && !arena.ringOut) {

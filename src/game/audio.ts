@@ -90,6 +90,42 @@ class SoundEngine {
     this.noise(0.18, 0.14, 1800);
     this.tone(240, 620, 0.22, 'sawtooth', 0.13);
   }
+  modeSwitch() {
+    this.tone(360, 540, 0.055, 'triangle', 0.12);
+    this.noise(0.04, 0.06, 2200);
+  }
+  footstep(heavy = false) {
+    if (heavy) {
+      this.noise(0.11, 0.14, 290);
+      this.tone(92, 42, 0.1, 'triangle', 0.11);
+    } else {
+      this.noise(0.065, 0.085, 580);
+      this.tone(140, 68, 0.06, 'triangle', 0.07);
+    }
+  }
+  repairTick() {
+    this.tone(640, 980, 0.05, 'sine', 0.07);
+    this.noise(0.045, 0.05, 3200);
+  }
+  shieldDeploy() {
+    this.tone(260, 740, 0.18, 'sine', 0.14);
+    this.tone(520, 1080, 0.16, 'triangle', 0.09);
+  }
+  overdriveOn() {
+    this.tone(150, 520, 0.28, 'sawtooth', 0.15);
+    setTimeout(() => this.tone(440, 880, 0.22, 'triangle', 0.12), 80);
+  }
+  coinTick(pitchMult = 1) {
+    this.tone(920 * pitchMult, 1280 * pitchMult, 0.04, 'sine', 0.06);
+  }
+  rankUp() {
+    // Dramatic shatter riser + harmonic brass-like fanfare
+    this.noise(0.24, 0.22, 2600);
+    this.tone(220, 660, 0.3, 'sawtooth', 0.16);
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+      setTimeout(() => this.tone(f, f * 1.008, 0.42, 'triangle', 0.2), 200 + i * 95)
+    );
+  }
   crateReveal(rarity: string) {
     if (rarity === 'mythical') {
       [523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => this.tone(f, f * 1.02, 0.36, 'triangle', 0.22), i * 80));

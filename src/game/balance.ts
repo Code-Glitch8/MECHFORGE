@@ -151,7 +151,9 @@ export function getWeaponAnimProfile(weaponKind: string | undefined, isMelee = f
     case 'burst':
       return { kind: k, recoilKick: 0.34, barrelKick: 0.28, shoulderKick: 0.22, torsoKick: 0.11, recoveryStiffness: 11, vibration: 0.14, swingArc: 0, knockbackImpulse: 9.5 * dmgScale, heavy: true };
     case 'rocket':
-      return { kind: k, recoilKick: 0.42, barrelKick: 0.18, shoulderKick: 0.32, torsoKick: 0.16, recoveryStiffness: 8.5, vibration: 0.04, swingArc: 0, knockbackImpulse: 14.5 * dmgScale, heavy: true };
+      return { kind: k, recoilKick: 0.44, barrelKick: 0.22, shoulderKick: 0.34, torsoKick: 0.18, recoveryStiffness: 8.0, vibration: 0.05, swingArc: 0, knockbackImpulse: 15.5 * dmgScale, heavy: true };
+    case 'bomb':
+      return { kind: k, recoilKick: 0.54, barrelKick: 0.34, shoulderKick: 0.40, torsoKick: 0.24, recoveryStiffness: 6.5, vibration: 0.06, swingArc: 0, knockbackImpulse: 20.0 * dmgScale, heavy: true };
     case 'beam':
       return { kind: k, recoilKick: 0.18, barrelKick: 0.14, shoulderKick: 0.12, torsoKick: 0.07, recoveryStiffness: 14, vibration: 0.16, swingArc: 0, knockbackImpulse: 8.0 * dmgScale, heavy: false };
     case 'cryo':

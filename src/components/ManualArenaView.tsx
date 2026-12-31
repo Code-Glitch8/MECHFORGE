@@ -16,6 +16,7 @@ import {
   triggerRigLand,
   type RobotRig
 } from '../game/meshFactory';
+import { didRankUp, type RankInfo } from '../game/ranks';
 import { computeRobotStats, ensureAbilitySlots, formatKeyCode } from '../game/stats';
 import { buildRealisticEnvironment } from '../game/textures';
 import { CombatVfxSystem } from '../game/vfxSystem';
@@ -23,6 +24,7 @@ import type { ArenaId, GameSettings, LimbRuntimeState, MatchMode, MatchStanding,
 import { Crosshair, Eye, Home, Pause, Play, RotateCcw, Settings, Shield, Trophy, Wrench, X, Zap } from 'lucide-react';
 import { AbilityCircle, getAbilityIcon } from './AbilityCircle';
 import { ArenaMinimap } from './ArenaMinimap';
+import { AnimatedRankBar, RankBadge, RankUpOverlay } from './RankBadge';
 import { RobotViewport } from './RobotViewport';
 
 export interface OnlineMatchSession {
@@ -40,6 +42,8 @@ interface ManualArenaViewProps {
   arenaId: ArenaId;
   playerDesign: RobotDesign;
   playerName: string;
+  initialRating?: number;
+  lastRankKey?: string;
   settings: GameSettings;
   online?: OnlineMatchSession | null;
   onUpdateSettings?: (patch: Partial<GameSettings>) => void;
@@ -122,6 +126,8 @@ export function ManualArenaView({
   arenaId,
   playerDesign,
   playerName,
+  initialRating = 1000,
+  lastRankKey,
   settings,
   online,
   onUpdateSettings,
@@ -138,14 +144,21 @@ export function ManualArenaView({
   const lifecycleRef = useRef<MatchLifecycleState>('IN_PROGRESS');
   const frozenDesignRef = useRef<RobotDesign>(playerDesign);
   const frozenNameRef = useRef<string>(playerName);
+  const frozenRatingRef = useRef<number>(initialRating);
+  const frozenLastRankKeyRef = useRef<string | undefined>(lastRankKey);
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
+  const footstepAccRef = useRef(0);
+  const rankUpShownRef = useRef(false);
 
   if (lifecycleMatchIdRef.current !== effectiveMatchId) {
     lifecycleMatchIdRef.current = effectiveMatchId;
     lifecycleRef.current = 'IN_PROGRESS';
     frozenDesignRef.current = JSON.parse(JSON.stringify(playerDesign));
     frozenNameRef.current = playerName;
+    frozenRatingRef.current = initialRating;
+    frozenLastRankKeyRef.current = lastRankKey;
+    rankUpShownRef.current = false;
   }
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -168,11 +181,16 @@ export function ManualArenaView({
   const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [cameraMode, setCameraMode] = useState<'third_person' | 'first_person'>('third_person');
   const [hud, setHud] = useState<HudData | null>(null);
+  const [displayCredits, setDisplayCredits] = useState(0);
+  const [rankUpBanner, setRankUpBanner] = useState<{ prev: RankInfo; next: RankInfo } | null>(null);
   const [results, setResults] = useState<{
     matchId: string;
     standings: MatchStanding[];
     credits: number;
+    breakdown: { base: number; victory: number; performance: number };
     ratingDelta: number;
+    prevRating: number;
+    nextRating: number;
     duration: number;
     winnerDesign: RobotDesign;
   } | null>(null);
@@ -202,8 +220,13 @@ export function ManualArenaView({
     const me = standings.find((s) => s.playerId === myPlayerId);
     const placement = me?.placement ?? standings.length;
     const isFFA = mode === 'ffa_4p' || mode === 'private_ffa';
-    const credits = placement === 1 ? (isFFA ? 340 : 240) : placement === 2 ? 160 : 95;
+    const baseReward = 75;
+    const victoryBonus = placement === 1 ? (isFFA ? 185 : 115) : placement === 2 ? 55 : 0;
+    const totalCredits = placement === 1 ? (isFFA ? 340 : 240) : placement === 2 ? 160 : 95;
+    const performanceBonus = Math.max(0, totalCredits - baseReward - victoryBonus);
     const ratingDelta = mode === 'ranked_1v1' ? (placement === 1 ? 26 : -16) : 0;
+    const prevRating = frozenRatingRef.current;
+    const nextRating = Math.max(800, prevRating + ratingDelta);
     const winnerId = standings[0]?.playerId;
     const winnerRoster = online?.roster.find((r) => r.id === winnerId);
     const winnerDesign = winnerRoster?.design ?? activeDesignSnap;
@@ -212,18 +235,55 @@ export function ManualArenaView({
     else soundEngine.defeat();
 
     setPaused(false);
+    setDisplayCredits(0);
     setResults({
       matchId: effectiveMatchId,
       standings: [...standings],
-      credits,
+      credits: totalCredits,
+      breakdown: { base: baseReward, victory: victoryBonus, performance: performanceBonus },
       ratingDelta,
+      prevRating,
+      nextRating,
       duration: elapsed,
       winnerDesign
     });
     // Call progression callback exactly once (outside any React state updater!)
-    onFinishedRef.current(effectiveMatchId, standings, credits, ratingDelta, elapsed);
+    onFinishedRef.current(effectiveMatchId, standings, totalCredits, ratingDelta, elapsed);
     lifecycleRef.current = 'RESULTS_ACKNOWLEDGED';
   };
+
+  // Visual-only animated credit counter (0 -> results.credits, zero re-awards!) + Rank-Up trigger!
+  useEffect(() => {
+    if (!results) return;
+    let raf = 0;
+    const start = performance.now();
+    const dur = 1150;
+    let lastTick = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - t, 3);
+      setDisplayCredits(Math.round(results.credits * ease));
+      if (now - lastTick > 110 && t < 0.96) {
+        lastTick = now;
+        soundEngine.coinTick(0.92 + t * 0.35);
+      }
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else setDisplayCredits(results.credits);
+    };
+    raf = requestAnimationFrame(tick);
+
+    // Trigger shatter-and-reveal Rank-Up ONLY once per genuine threshold crossing!
+    if (results.ratingDelta > 0 && !rankUpShownRef.current) {
+      const check = didRankUp(results.prevRating, results.nextRating);
+      const nextKey = `${check.next.tier.id}_${check.next.division || 'apex'}`;
+      if (check.rankedUp && nextKey !== frozenLastRankKeyRef.current) {
+        rankUpShownRef.current = true;
+        const tm = setTimeout(() => setRankUpBanner({ prev: check.prev, next: check.next }), 1450);
+        return () => { cancelAnimationFrame(raf); clearTimeout(tm); };
+      }
+    }
+    return () => cancelAnimationFrame(raf);
+  }, [results]);
 
   useEffect(() => { pausedRef.current = paused; }, [paused]);
   useEffect(() => { cameraModeRef.current = cameraMode; }, [cameraMode]);
@@ -515,7 +575,11 @@ export function ManualArenaView({
         soundEngine.pulse();
         vfx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.color || '#ffb83d', 1.0, Math.sin(aimRef.current.yaw), Math.sin(aimRef.current.pitch), Math.cos(aimRef.current.yaw));
       } else if (ev.kind === 'special') {
-        soundEngine.special();
+        const low = String(ev.text || '').toLowerCase();
+        if (low.includes('repair') || low.includes('nanite') || low.includes('mend')) soundEngine.repairTick();
+        else if (low.includes('shield') || low.includes('barrier') || low.includes('aegis') || low.includes('bulwark')) soundEngine.shieldDeploy();
+        else if (low.includes('overdrive') || low.includes('surge')) soundEngine.overdriveOn();
+        else soundEngine.special();
         if (ev.text) pushFeed(`ABILITY: ${ev.text}`);
         vfx.spawnAbilityFx(ev.x, ev.y, ev.z, ev.color || '#38d8ff', ev.text || '');
       } else if (ev.kind === 'beam' && ev.tx !== undefined) {
@@ -546,6 +610,7 @@ export function ManualArenaView({
       let fireP = mouseBtnRef.current.primary || k.has('KeyJ');
       let fireS = mouseBtnRef.current.secondary || k.has('KeyK');
       let jump = k.has(kb.jump);
+      let descend = k.has('ControlLeft') || k.has('ControlRight') || k.has('KeyC');
       let boost = k.has(kb.boost) || k.has('ShiftRight');
 
       // Optional Gamepad API support
@@ -570,6 +635,7 @@ export function ManualArenaView({
         firePrimary: fireP,
         fireSecondary: fireS,
         jump,
+        descend,
         boost,
         ability1: k.has(kb.ability1) || k.has('Digit1'),
         ability2: k.has(kb.ability2) || k.has('Digit2'),
@@ -599,7 +665,7 @@ export function ManualArenaView({
       hitMarkerRef.current = Math.max(0, hitMarkerRef.current - dt);
 
       const inp = pausedRef.current
-        ? { forward: 0, strafe: 0, yaw: aimRef.current.yaw, pitch: aimRef.current.pitch, firePrimary: false, fireSecondary: false, jump: false, boost: false, ability1: false, ability2: false, ability3: false, ability4: false }
+        ? { forward: 0, strafe: 0, yaw: aimRef.current.yaw, pitch: aimRef.current.pitch, firePrimary: false, fireSecondary: false, jump: false, descend: false, boost: false, ability1: false, ability2: false, ability3: false, ability4: false }
         : readInput(dt);
 
       let myActor: any = null;
@@ -673,14 +739,23 @@ export function ManualArenaView({
           speed: spd,
           facing: a.facing,
           aimPitch: a.aimPitch || 0,
-          airborne: Boolean(a.wasAirborne || (a.y || 0) > 0.45),
+          airborne: typeof a.wasAirborne === 'boolean' ? a.wasAirborne : (a.y || 0) > 0.45,
           boosting: Boolean(a.boostActive),
           ramActive: Boolean(a.ramTimer > 0 || a.ramActive),
+          aimStanceBlend: a.aimStanceBlend ?? 0,
+          activeAbilityAnim: a.activeAbilityAnim ?? null,
           shieldAlpha: activeShield ? Math.min(1, a.shield / Math.max(1, a.maxShield)) : 0,
           partStates: a.partStates,
           limbStates: a.limbStates,
           hitFlash: Boolean(a.hitFlash || (a.hitFlashTimer ?? 0) > 0)
         });
+        if (a.id === myId && spd > 2.2 && !a.wasAirborne && lifecycleRef.current === 'IN_PROGRESS') {
+          footstepAccRef.current += dt * (spd / 13.5);
+          if (footstepAccRef.current >= 0.46) {
+            footstepAccRef.current = 0;
+            soundEngine.footstep(stats.totalMass >= 195);
+          }
+        }
         if (a.id === myId && !settings.reducedEffects) {
           vfx.emitMovementTrail(a.x, a.y || 0, a.z, a.vx || 0, a.vz || 0, arena.surfaceType, Boolean(a.boostActive || a.ramTimer > 0 || a.ramActive), (a.y || 0) > 0.45, dt);
         }
@@ -1482,20 +1557,30 @@ export function ManualArenaView({
                     ))}
                   </div>
 
-                  <div className="mf-surface" style={{ padding: 12, marginBottom: 14, display: 'grid', gridTemplateColumns: results.ratingDelta !== 0 ? 'repeat(3, 1fr)' : 'repeat(2, 1fr)', gap: 10, textAlign: 'center' }}>
-                    <div>
-                      <div className="mf-section-label" style={{ fontSize: 9 }}>Credits Awarded</div>
-                      <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, color: '#f2c057' }}>+{results.credits} CR</div>
-                    </div>
-                    <div>
-                      <div className="mf-section-label" style={{ fontSize: 9 }}>Damage / KOs</div>
-                      <div className="font-mono" style={{ fontSize: 18, fontWeight: 700, color: '#8cd8f5' }}>{myStanding?.damageDealt ?? 0} / {myStanding?.kills ?? 0}</div>
-                    </div>
-                    {results.ratingDelta !== 0 && (
+                  <div className="mf-surface" style={{ padding: 12, marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: results.ratingDelta !== 0 ? '1.35fr 1fr' : '1.35fr 0.85fr', gap: 12, alignItems: 'center' }}>
                       <div>
-                        <div className="mf-section-label" style={{ fontSize: 9 }}>Rating Change</div>
-                        <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, color: results.ratingDelta > 0 ? '#67d9a3' : '#f28585' }}>
-                          {results.ratingDelta > 0 ? `+${results.ratingDelta}` : results.ratingDelta}
+                        <div className="mf-section-label" style={{ fontSize: 9, marginBottom: 4 }}>CREDITS AWARDED</div>
+                        <div className="font-mono" style={{ fontSize: 28, fontWeight: 800, color: '#fbbf24', textShadow: '0 0 18px rgba(251,191,36,0.45)' }}>
+                          +{displayCredits} CR
+                        </div>
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 10.5, color: '#cbd5e1', marginTop: 2 }}>
+                          <span>Match: <b>+{results.breakdown.base}</b></span>
+                          {results.breakdown.victory > 0 && <span style={{ color: '#34d399' }}>Victory: <b>+{results.breakdown.victory}</b></span>}
+                          {results.breakdown.performance > 0 && <span style={{ color: '#38bdf8' }}>Perf: <b>+{results.breakdown.performance}</b></span>}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <div className="mf-section-label" style={{ fontSize: 9 }}>DAMAGE / KOs</div>
+                        <div className="font-mono" style={{ fontSize: 20, fontWeight: 700, color: '#8cd8f5' }}>{myStanding?.damageDealt ?? 0} / {myStanding?.kills ?? 0}</div>
+                      </div>
+                    </div>
+
+                    {results.ratingDelta !== 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(148,163,184,0.18)', paddingTop: 10 }}>
+                        <RankBadge rating={results.nextRating} size={48} />
+                        <div style={{ flex: 1 }}>
+                          <AnimatedRankBar prevRating={results.prevRating} nextRating={results.nextRating} durationMs={1300} />
                         </div>
                       </div>
                     )}
@@ -1508,6 +1593,13 @@ export function ManualArenaView({
                 </div>
               </div>
             </div>
+            {rankUpBanner && (
+              <RankUpOverlay
+                prevInfo={rankUpBanner.prev}
+                nextInfo={rankUpBanner.next}
+                onDismiss={() => setRankUpBanner(null)}
+              />
+            )}
           </div>
         );
       })()}

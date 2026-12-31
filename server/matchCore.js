@@ -183,6 +183,26 @@ export const ARENA_CONFIGS = {
   }
 };
 
+const ABILITY_ANIM_META = {
+  shield_dome: { dur: 1.4, rest: 0.75, mult: 0.72, run: false },
+  directional_shield: { dur: 1.3, rest: 0.85, mult: 0.68, run: false },
+  reactive_barrier: { dur: 1.0, rest: 0.55, mult: 0.78, run: false },
+  phase_veil: { dur: 1.2, rest: 0.45, mult: 0.85, run: false },
+  radar_scan: { dur: 1.5, rest: 0.45, mult: 0.88, run: true },
+  sensor_relay: { dur: 1.2, rest: 0.5, mult: 0.82, run: false },
+  repair_drone: { dur: 3.6, rest: 1.8, mult: 0.56, run: false },
+  emergency_repair_burst: { dur: 2.2, rest: 1.1, mult: 0.52, run: false },
+  decoy_beacon: { dur: 1.1, rest: 0.45, mult: 0.85, run: false },
+  tether_anchor: { dur: 1.4, rest: 1.2, mult: 0.32, run: false },
+  dash_burst: { dur: 0.6, rest: 0.0, mult: 1.45, run: true },
+  blink_step: { dur: 0.55, rest: 0.0, mult: 1.15, run: true },
+  gravity_pulse: { dur: 1.1, rest: 0.65, mult: 0.66, run: false },
+  disruption_pulse: { dur: 1.25, rest: 0.72, mult: 0.68, run: false },
+  stealth_veil: { dur: 1.35, rest: 0.5, mult: 0.85, run: true },
+  overdrive: { dur: 1.5, rest: 0.65, mult: 0.78, run: false },
+  stabilizer_field: { dur: 1.3, rest: 0.6, mult: 0.74, run: false }
+};
+
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
@@ -216,10 +236,11 @@ export function sanitizeSummaryStats(raw) {
     maxEnergy: clamp(Number(s.energyCapacity) || 120, 60, 340),
     energyRegen: clamp(Number(s.energyRegen) || 26, 12, 90),
     cooling: clamp(Number(s.coolingEfficiency) || 32, 12, 150),
-    speed: clamp(Number(s.movementSpeed) || 17.5, 8, 38),
-    accel: clamp(Number(s.acceleration) || 23, 10, 62),
+    speed: clamp(Number(s.movementSpeed) || 21.5, 8, 46),
+    accel: clamp(Number(s.acceleration) || 29, 10, 78),
     jumpPower: clamp(Number(s.jumpPower) || 9, 4, 24),
     canFly: Boolean(s.canFly),
+    flightCeiling: s.canFly ? clamp(Number(s.flightCeiling) || 28, 22, 42) : 0,
     canHover: Boolean(s.canHover),
     isAmphibious: Boolean(s.isAmphibious),
     hasMagnetic: Boolean(s.hasMagnetic),
@@ -366,6 +387,9 @@ export class AuthoritativeMatch {
         ramTimer: 0,
         ramCd: 0,
         ramHitIds: new Set(),
+        fireStanceTimer: 0,
+        aimStanceBlend: 0,
+        activeAbilityAnim: null,
         primaryCd: 0,
         secondaryCd: 0,
         jumpCd: 0,
@@ -380,6 +404,7 @@ export class AuthoritativeMatch {
         liveAccel: st.accel,
         liveJump: st.jumpPower,
         liveCanFly: st.canFly,
+        liveFlightCeiling: st.flightCeiling || 28,
         liveCooling: st.cooling,
         liveDamageResist: st.damageResist,
         liveRadar: st.hasRadar,
@@ -390,7 +415,7 @@ export class AuthoritativeMatch {
         damageDealt: 0,
         damageTaken: 0,
         score: 0,
-        input: { forward: 0, strafe: 0, yaw: sp.facing, pitch: 0, firePrimary: false, fireSecondary: false, jump: false, boost: false, ability1: false, ability2: false, ability3: false, ability4: false }
+        input: { forward: 0, strafe: 0, yaw: sp.facing, pitch: 0, firePrimary: false, fireSecondary: false, jump: false, descend: false, boost: false, ability1: false, ability2: false, ability3: false, ability4: false }
       };
     });
   }
@@ -482,6 +507,7 @@ export class AuthoritativeMatch {
       firePrimary: Boolean(inp.firePrimary),
       fireSecondary: Boolean(inp.fireSecondary),
       jump: Boolean(inp.jump),
+      descend: Boolean(inp.descend),
       boost: Boolean(inp.boost),
       ability1: Boolean(inp.ability1),
       ability2: Boolean(inp.ability2),
@@ -602,6 +628,14 @@ export class AuthoritativeMatch {
     a.primaryCd = Math.max(0, a.primaryCd - dt * cdRate);
     a.secondaryCd = Math.max(0, a.secondaryCd - dt * cdRate);
     for (let i = 0; i < 4; i++) a.abilityCds[i] = Math.max(0, a.abilityCds[i] - dt * cdRate);
+    a.fireStanceTimer = Math.max(0, (a.fireStanceTimer || 0) - dt);
+    const aimT = a.fireStanceTimer > 0 ? 1 : 0;
+    a.aimStanceBlend = (a.aimStanceBlend || 0) + (aimT - (a.aimStanceBlend || 0)) * Math.min(1, dt * (aimT > (a.aimStanceBlend || 0) ? 12 : 6.5));
+    if (a.activeAbilityAnim) {
+      a.activeAbilityAnim.elapsed += dt;
+      a.activeAbilityAnim.restrictionLeft = Math.max(0, a.activeAbilityAnim.restrictionLeft - dt);
+      if (a.activeAbilityAnim.elapsed >= a.activeAbilityAnim.duration) a.activeAbilityAnim = null;
+    }
 
     a.energy = Math.min(a.maxEnergy, a.energy + st.energyRegen * (a.overdriveTimer > 0 ? 1.35 : 1) * dt);
     a.heat = Math.max(0, a.heat - a.liveCooling * 0.65 * dt);
@@ -618,7 +652,9 @@ export class AuthoritativeMatch {
     const wm = Math.hypot(wx, wz);
     if (wm > 1) { wx /= wm; wz /= wm; }
 
-    const canBoost = inp.boost && wm > 0.1 && a.energy > 6 && !a.overheated && a.anchorTimer <= 0;
+    const abRestrict = a.activeAbilityAnim && a.activeAbilityAnim.restrictionLeft > 0 ? a.activeAbilityAnim : null;
+    const allowRunNow = (!abRestrict || abRestrict.allowRun) && (a.aimStanceBlend || 0) < 0.35;
+    const canBoost = inp.boost && allowRunNow && wm > 0.1 && a.energy > 6 && !a.overheated && a.anchorTimer <= 0;
     if (canBoost) {
       a.energy = Math.max(0, a.energy - 18 * dt);
       a.heat = Math.min(100, a.heat + 8 * dt);
@@ -651,7 +687,9 @@ export class AuthoritativeMatch {
       }
     }
 
-    const mult = terrainMult * (a.staggerTimer > 0 ? 0.58 : 1) * (a.slowTimer > 0 ? 0.58 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.46 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
+    const aimMult = 1 - (a.aimStanceBlend || 0) * 0.24;
+    const abilMult = abRestrict ? abRestrict.moveSpeedMult : 1.0;
+    const mult = terrainMult * aimMult * abilMult * (a.staggerTimer > 0 ? 0.58 : 1) * (a.slowTimer > 0 ? 0.58 : 1) * (a.overdriveTimer > 0 ? 1.32 : 1) * (canBoost ? 1.46 : 1) * (a.anchorTimer > 0 ? 0.25 : 1);
     const maxSpd = a.liveSpeed * mult;
     if (a.ramTimer <= 0) {
       a.vx += wx * a.liveAccel * mult * dt;
@@ -695,13 +733,21 @@ export class AuthoritativeMatch {
       if (a.oneLegHopTimer <= 0) { a.oneLegHopTimer = 0.54; a.vy = Math.max(a.vy, 6.2); }
     }
 
-    if (inp.jump && a.anchorTimer <= 0) {
-      if (a.liveCanFly) {
-        if (a.energy > 3) { a.vy = Math.min(15, a.vy + 26 * dt); a.energy = Math.max(0, a.energy - 10 * dt); }
-      } else if (a.y <= supBefore + 0.24 && a.jumpCd <= 0) {
-        a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.liveJump * 1.15);
-        a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
+    const ceilY = Math.max(24, a.liveFlightCeiling || 28);
+    const climbing = a.liveCanFly && inp.jump && a.anchorTimer <= 0 && a.energy > 2;
+    const descending = a.liveCanFly && Boolean(inp.descend) && a.anchorTimer <= 0;
+    if (a.liveCanFly) {
+      if (climbing) {
+        const headroom = Math.max(0, ceilY - a.y);
+        const cap = headroom < 4.5 ? Math.max(0.2, headroom * 3.4) : 16.5;
+        a.vy = Math.min(cap, a.vy + 34 * dt);
+        a.energy = Math.max(0, a.energy - 8.5 * dt);
+      } else if (descending) {
+        a.vy = Math.max(-15.5, a.vy - 30 * dt);
       }
+    } else if (inp.jump && a.anchorTimer <= 0 && a.y <= supBefore + 0.24 && a.jumpCd <= 0) {
+      a.vy = Math.max(a.legsDestroyedCount >= 2 ? 5.8 : 10.6, a.liveJump * 1.15);
+      a.jumpCd = a.legsDestroyedCount >= 2 ? 0.8 : 0.52;
     }
 
     const prevVy = a.vy;
@@ -758,10 +804,12 @@ export class AuthoritativeMatch {
     a.y += a.vy * dt;
     const supY = arenaSupport(a.x, a.z, a.y);
     if (a.liveCanFly) {
-      a.vy -= 8.0 * dt;
-      a.vy *= Math.pow(0.32, dt);
+      if (!climbing && !descending) {
+        if (a.energy <= 2 && a.y > supY + 0.25) a.vy = Math.max(-6, a.vy - 4.2 * dt);
+        else { a.vy *= Math.pow(0.055, dt); if (Math.abs(a.vy) < 0.14) a.vy = 0; }
+      }
       if (a.y < supY) { a.y = supY; a.vy = Math.max(0, a.vy); }
-      a.y = Math.min(a.y, supY + 12.0);
+      if (a.y > ceilY) { a.y = ceilY; if (a.vy > 0) a.vy = 0; }
     } else {
       if (a.y > supY || a.vy > 0) a.vy -= 26 * dt;
       if (a.y <= supY) {
@@ -846,7 +894,10 @@ export class AuthoritativeMatch {
       a.abilityCds[i] = Math.max(1.5, (Number(ab.cooldown) || 8) * st.abCdMult);
       const dx = wm > 0.1 ? wx : fx;
       const dz = wm > 0.1 ? wz : fz;
-      this.events.push({ kind: 'special', x: a.x, y: a.y + 1.8, z: a.z, color: ab.color || '#38bdf8', text: ab.name });
+      const meta = ABILITY_ANIM_META[ab.kind] || { dur: 1.2, rest: 0.5, mult: 0.8, run: false };
+      a.activeAbilityAnim = { kind: ab.kind, elapsed: 0, duration: meta.dur, restrictionLeft: meta.rest, moveSpeedMult: meta.mult, allowRun: meta.run };
+      if (!meta.run) a.fireStanceTimer = Math.max(a.fireStanceTimer || 0, meta.rest);
+      this.events.push({ kind: 'special', actorId: a.id, x: a.x, y: a.y + 1.8, z: a.z, color: ab.color || '#38bdf8', text: ab.name });
 
       if (ab.kind === 'dash_burst') { a.vx += dx * 28; a.vz += dz * 28; }
       else if (ab.kind === 'blink_step') {
@@ -884,10 +935,12 @@ export class AuthoritativeMatch {
     const mz = a.z + fz * 1.85 - Math.sin(a.facing) * sideSign * 0.95;
     const dy = Math.sin(a.aimPitch);
     const ch = Math.cos(a.aimPitch);
+    a.fireStanceTimer = Math.max(a.fireStanceTimer || 0, 0.48);
     const count = kind === 'burst' ? 3 : kind === 'rocket' ? 2 : 1;
+    const isBomb = kind === 'bomb';
     const col = a.color;
-    const recoil = kind === 'rocket' ? 0.42 : kind === 'burst' ? 0.34 : kind === 'arc' ? 0.14 : isMelee ? 0.32 : 0.22;
-    const kb = kind === 'rocket' ? 14.5 : kind === 'hammer' ? 18 : kind === 'burst' ? 9.5 : kind === 'beam' ? 8.0 : kind === 'arc' ? 4.5 : 6.5;
+    const recoil = isBomb ? 0.54 : kind === 'rocket' ? 0.44 : kind === 'burst' ? 0.34 : kind === 'arc' ? 0.14 : isMelee ? 0.32 : 0.22;
+    const kb = isBomb ? 20.0 : kind === 'rocket' ? 15.5 : kind === 'hammer' ? 18 : kind === 'burst' ? 9.5 : kind === 'beam' ? 8.0 : kind === 'arc' ? 4.5 : 6.5;
 
     this.events.push({ kind: 'muzzle', x: mx, y: my, z: mz, color: col });
     this.events.push({
@@ -906,12 +959,12 @@ export class AuthoritativeMatch {
         kind,
         x: mx, y: my, z: mz,
         vx: Math.sin(a.facing + off) * ch * (isMelee ? 19 : spd),
-        vy: dy * (isMelee ? 0 : spd),
+        vy: dy * (isMelee ? 0 : spd) + (isBomb ? 9.5 : 0),
         vz: Math.cos(a.facing + off) * ch * (isMelee ? 19 : spd),
         damage: dmg / (count > 1 ? count * 0.72 : 1),
         knockback: kb / (count > 1 ? 1.4 : 1),
-        aoeRadius,
-        life: isMelee ? 0.25 : kind === 'disc' ? 2.4 : kind === 'beam' ? 0.35 : 1.75,
+        aoeRadius: isBomb ? Math.max(6.5, aoeRadius) : aoeRadius,
+        life: isMelee ? 0.25 : kind === 'disc' ? 2.4 : kind === 'beam' ? 0.35 : isBomb ? 3.4 : 1.75,
         bounces: kind === 'disc' ? 3 : 0,
         pierceShield: kind === 'blade',
         color: col
@@ -924,9 +977,39 @@ export class AuthoritativeMatch {
       const p = this.projectiles[i];
       p.life -= dt;
       if (p.life <= 0) { this.projectiles.splice(i, 1); continue; }
+      if (p.kind === 'bomb') p.vy -= 18 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
+      if (p.kind === 'bomb') {
+        let groundY = this.arena.pitFloorY !== undefined ? this.arena.pitFloorY : 0;
+        for (const obs of this.arena.obstacles) {
+          if (obs.kind === 'rotor') continue;
+          const topY = (obs.kind === 'bridge' || obs.kind === 'platform') ? (obs.y ?? obs.height) : (obs.y ?? 0) + obs.height;
+          if (topY > p.y + 0.5) continue;
+          if (Math.abs(p.x - obs.x) <= obs.width / 2 && Math.abs(p.z - obs.z) <= obs.depth / 2 && topY > groundY) groundY = topY;
+        }
+        if (p.y <= groundY + 0.35) {
+          const att = this.actors.find((x) => x.id === p.ownerId) || null;
+          this.events.push({ kind: 'explosion', x: p.x, y: groundY + 0.45, z: p.z, color: p.color, radius: p.aoeRadius });
+          this.events.push({ kind: 'shockwave', x: p.x, y: groundY + 0.28, z: p.z, color: p.color, radius: p.aoeRadius * 1.15 });
+          for (const sp of this.actors) {
+            if (!sp.alive || sp.id === p.ownerId) continue;
+            const sd = Math.hypot(sp.x - p.x, sp.z - p.z);
+            if (sd < p.aoeRadius + 1.8 && Math.abs(sp.y - groundY) < p.aoeRadius + 2.5) {
+              const fo = clamp(1 - sd / (p.aoeRadius + 2.2), 0.32, 1.0);
+              this.damage(sp, p.damage * fo, att, p.color, false, {
+                hitX: p.x, hitY: groundY + 0.8, hitZ: p.z,
+                dirX: (sp.x - p.x) / Math.max(0.1, sd),
+                dirZ: (sp.z - p.z) / Math.max(0.1, sd),
+                knockback: Math.abs(p.knockback || 20) * fo * 1.1
+              });
+            }
+          }
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      }
       const dC = Math.hypot(p.x, p.z);
       if (dC > this.arena.radius - 0.6 && !this.arena.ringOut) {
         if (p.bounces > 0) {
@@ -1130,6 +1213,13 @@ export class AuthoritativeMatch {
         ramActive: a.ramTimer > 0,
         hitFlash: a.hitFlashTimer > 0,
         vy: a.vy,
+        aimStanceBlend: Math.round((a.aimStanceBlend || 0) * 100) / 100,
+        flightCeiling: a.liveFlightCeiling || 0,
+        activeAbilityAnim: a.activeAbilityAnim ? {
+          kind: a.activeAbilityAnim.kind,
+          elapsed: a.activeAbilityAnim.elapsed,
+          duration: a.activeAbilityAnim.duration
+        } : null,
         limbStates: a.limbStates,
         partStates: Object.fromEntries(
           Object.entries(a.partStates).map(([k, v]) => [k, {

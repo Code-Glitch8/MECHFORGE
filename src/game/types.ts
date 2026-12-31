@@ -161,6 +161,7 @@ export interface ComponentDef {
   jumpPower?: number;
   hoverHeight?: number;
   flightLift?: number;
+  flightCeiling?: number;
   terrainBonus?: 'rough' | 'ice' | 'water' | 'metal' | 'air';
   // Weapon stats
   damage?: number;
@@ -186,7 +187,8 @@ export interface ComponentDef {
     | 'blade'
     | 'shock'
     | 'hammer'
-    | 'harpoon';
+    | 'harpoon'
+    | 'bomb';
   // Defence stats
   shieldStrength?: number;
   armorBonus?: number;
@@ -359,6 +361,7 @@ export interface RobotStats {
   acceleration: number;
   stability: number;
   flightCapability: number;
+  flightCeiling: number;
   structuralBalance: number;
   offensiveRating: number;
   defensiveRating: number;
@@ -534,6 +537,11 @@ export interface MatchRecord {
   kills: number;
   creditsEarned: number;
   ratingDelta: number;
+  rewardBreakdown?: {
+    base: number;
+    victory: number;
+    performance: number;
+  };
 }
 
 export interface Achievement {
@@ -597,6 +605,7 @@ export interface PlayerProfile {
   username: string;
   credits: number;
   localRating: number; // Explicitly player-reported & local only
+  lastRankKey?: string;
   wins: number;
   losses: number;
   ffaWins: number;

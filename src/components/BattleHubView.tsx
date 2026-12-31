@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ARENAS } from '../game/arenas';
 import { soundEngine } from '../game/audio';
 import { getComponent } from '../game/catalog';
 import { getWsUrl } from '../game/cryptoStore';
+import { getRankInfo } from '../game/ranks';
 import { computeRobotStats, ensureAbilitySlots, getTuningVal } from '../game/stats';
 import type { ArenaId, MatchMode, PlayerProfile, RobotDesign } from '../game/types';
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Crosshair,
   History,
@@ -17,7 +20,9 @@ import {
   Users,
   X
 } from 'lucide-react';
+import { BattleModeScene, type CarouselModeId } from './BattleModeScene';
 import type { OnlineMatchSession } from './ManualArenaView';
+import { AnimatedRankBar, RankBadge } from './RankBadge';
 
 export interface LaunchManualMatch {
   matchId: string;
@@ -96,6 +101,7 @@ function buildSummaryStats(design: RobotDesign) {
     acceleration: st.acceleration,
     jumpPower: st.jumpPower,
     canFly: st.canFly,
+    flightCeiling: st.flightCeiling,
     canHover: st.canHover,
     isAmphibious: st.isAmphibious,
     hasMagnetic: st.hasMagnetic,
@@ -126,6 +132,62 @@ function buildSummaryStats(design: RobotDesign) {
   };
 }
 
+const MODE_LIST: {
+  id: CarouselModeId;
+  title: string;
+  subtitle: string;
+  tag: string;
+  accent: string;
+  desc: string;
+  icon: typeof Swords;
+}[] = [
+  {
+    id: 'quick_1v1',
+    title: 'QUICK DUEL',
+    subtitle: '1v1',
+    tag: 'UNRANKED',
+    accent: '#e69d1e',
+    desc: 'Direct head-to-head mech duel against an available rival. Zero rating risk.',
+    icon: Swords
+  },
+  {
+    id: 'ranked_1v1',
+    title: 'RANKED 1v1',
+    subtitle: 'COMPETITIVE',
+    tag: 'RANKED • LOCAL',
+    accent: '#38bdf8',
+    desc: 'Serious competitive 1v1 ladder climbing local divisions from Prototype to Apex.',
+    icon: Trophy
+  },
+  {
+    id: 'ffa_4p',
+    title: 'FREE FOR ALL',
+    subtitle: '1v1v1v1',
+    tag: 'UNRANKED',
+    accent: '#f07148',
+    desc: 'Four-player chaotic arena brawl. No teams — last surviving mech takes first.',
+    icon: Users
+  },
+  {
+    id: 'private',
+    title: 'PRIVATE MATCH',
+    subtitle: 'CUSTOM ROOM',
+    tag: 'ROOM CODE',
+    accent: '#48b89f',
+    desc: 'Create or join invite-only 1v1 or 4-player FFA lobbies with custom arena rules.',
+    icon: Users
+  },
+  {
+    id: 'practice',
+    title: 'PRACTICE MODE',
+    subtitle: 'SOLO BAY',
+    tag: 'TRAINING',
+    accent: '#e5be4f',
+    desc: 'Test speed, smooth flight ceilings, abilities, bomb arcs, and armor dummies.',
+    icon: Crosshair
+  }
+];
+
 export function BattleHubView({
   profile,
   activeRobot,
@@ -133,6 +195,7 @@ export function BattleHubView({
   onOpenGarage,
   onToast
 }: BattleHubViewProps) {
+  const [selectedIdx, setSelectedIdx] = useState(0);
   const [selectedArena, setSelectedArena] = useState<ArenaId>('cinder_basin');
   const [privateMode, setPrivateMode] = useState<'private_1v1' | 'private_ffa'>('private_1v1');
   const [durationSec, setDurationSec] = useState(150);
@@ -143,7 +206,29 @@ export function BattleHubView({
   const wsRef = useRef<WebSocket | null>(null);
   const handedOffRef = useRef(false);
 
-  const stats = computeRobotStats(activeRobot);
+  const stats = useMemo(() => computeRobotStats(activeRobot), [activeRobot]);
+  const rankInfo = useMemo(() => getRankInfo(profile.localRating), [profile.localRating]);
+  const currentMode = MODE_LIST[selectedIdx];
+  const prevIdx = (selectedIdx - 1 + MODE_LIST.length) % MODE_LIST.length;
+  const nextIdx = (selectedIdx + 1) % MODE_LIST.length;
+
+  const shiftMode = (delta: number) => {
+    setSelectedIdx((prev) => (prev + delta + MODE_LIST.length) % MODE_LIST.length);
+    soundEngine.modeSwitch();
+  };
+
+  // ArrowLeft / ArrowRight carousel switching (ignoring active text inputs!)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (room || queueInfo) return;
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); shiftMode(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); shiftMode(1); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [room, queueInfo]);
 
   useEffect(() => {
     handedOffRef.current = false;
@@ -257,117 +342,255 @@ export function BattleHubView({
 
   const selectedArenaDef = ARENAS.find((a) => a.id === selectedArena) ?? ARENAS[0];
   const meInRoom = room?.players.find((p) => p.id === profile.profileId);
+  const PrevMode = MODE_LIST[prevIdx];
+  const NextMode = MODE_LIST[nextIdx];
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: 20, maxWidth: 1360, margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 className="font-display" style={{ fontSize: 28, fontWeight: 700, letterSpacing: '0.1em' }}>BATTLE MODES</h1>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            Piloting: <b style={{ color: '#ffb83d' }}>{activeRobot.name}</b> ({stats.archetype} • {stats.effectiveHp} EHP • {stats.movementSpeed} m/s)
+    <div style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', background: '#090d16' }}>
+      {/* Hero Cinematic 3D Carousel Stage */}
+      <div style={{ position: 'relative', minHeight: 495, flex: '1 0 495px', overflow: 'hidden', borderBottom: '1px solid rgba(148,163,184,0.18)' }}>
+        <BattleModeScene
+          mode={currentMode.id}
+          privateMode={privateMode}
+          arenaId={selectedArena}
+          activeRobot={activeRobot}
+        />
+
+        {/* Soft edge vignette for high-contrast UI legibility */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'linear-gradient(180deg, rgba(7,10,18,0.68) 0%, rgba(7,10,18,0.08) 38%, rgba(7,10,18,0.28) 65%, rgba(7,10,18,0.92) 100%)',
+            pointerEvents: 'none'
+          }}
+        />
+
+        {/* Top bar inside stage */}
+        <div style={{ position: 'relative', zIndex: 5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 24px', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 10, letterSpacing: '0.26em', color: currentMode.accent, fontWeight: 800 }}>DEPLOY // MODE SELECT</div>
+            <div style={{ fontSize: 13, color: '#e2e8f0', marginTop: 2 }}>
+              Piloting <b style={{ color: '#ffb83d' }}>{activeRobot.name}</b> • {stats.archetype} • {stats.movementSpeed} m/s
+              {stats.canFly && <span style={{ color: '#38bdf8' }}> • FLIGHT {stats.flightCeiling}m</span>}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className={`mf-badge ${wsConnected ? 'mf-tag-ok' : 'mf-tag-warn'}`}>
+              <span className={`mf-dot ${wsConnected ? 'mf-dot-ok' : 'mf-dot-amber'}`} />
+              {wsConnected ? 'MATCH SERVER ONLINE' : 'OFFLINE — PRACTICE READY'}
+            </span>
+            {!stats.isValid && (
+              <button className="mf-btn mf-btn-sm mf-btn-danger" onClick={onOpenGarage}>
+                <AlertTriangle size={13} /> Fix Errors
+              </button>
+            )}
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span className={`mf-badge ${wsConnected ? 'mf-tag-ok' : 'mf-tag-warn'}`}>
-            <span className={`mf-dot ${wsConnected ? 'mf-dot-ok' : 'mf-dot-amber'}`} />
-            {wsConnected ? 'MATCH SERVER ONLINE' : 'OFFLINE — PRACTICE READY'}
-          </span>
-          {!stats.isValid && (
-            <button className="mf-btn mf-btn-sm mf-btn-danger" onClick={onOpenGarage}>
-              <AlertTriangle size={13} /> Fix Errors
-            </button>
-          )}
+
+        {/* Left / Right Peeking Mode Tabs + Arrow Buttons */}
+        <button
+          onClick={() => shiftMode(-1)}
+          aria-label={`Previous mode: ${PrevMode.title}`}
+          style={{
+            position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', zIndex: 6,
+            display: 'flex', alignItems: 'center', gap: 10,
+            padding: '12px 16px', borderRadius: 8,
+            background: 'rgba(10,16,28,0.68)', backdropFilter: 'blur(8px)',
+            border: `1px solid ${PrevMode.accent}55`, color: '#cbd5e1', cursor: 'pointer',
+            transition: 'all 0.2s ease'
+          }}
+        >
+          <ChevronLeft size={22} color={PrevMode.accent} />
+          <div style={{ textAlign: 'left', display: 'none' }} className="mf-peek-label" />
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: 9, letterSpacing: '0.16em', color: PrevMode.accent, fontWeight: 800 }}>{PrevMode.subtitle}</div>
+            <div className="font-display" style={{ fontSize: 13, fontWeight: 700, opacity: 0.88 }}>{PrevMode.title}</div>
+          </div>
+        </button>
+
+        <button
+          onClick={() => shiftMode(1)}
+          aria-label={`Next mode: ${NextMode.title}`}
+          style={{
+            position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)', zIndex: 6,
+            display: 'flex', alignItems: 'center', gap: 10,
+            padding: '12px 16px', borderRadius: 8,
+            background: 'rgba(10,16,28,0.68)', backdropFilter: 'blur(8px)',
+            border: `1px solid ${NextMode.accent}55`, color: '#cbd5e1', cursor: 'pointer',
+            transition: 'all 0.2s ease'
+          }}
+        >
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 9, letterSpacing: '0.16em', color: NextMode.accent, fontWeight: 800 }}>{NextMode.subtitle}</div>
+            <div className="font-display" style={{ fontSize: 13, fontWeight: 700, opacity: 0.88 }}>{NextMode.title}</div>
+          </div>
+          <ChevronRight size={22} color={NextMode.accent} />
+        </button>
+
+        {/* Bottom-centered Active Mode Action Deck */}
+        <div
+          style={{
+            position: 'absolute', left: '50%', bottom: 18, transform: 'translateX(-50%)',
+            zIndex: 6, width: 'min(740px, calc(100% - 40px))',
+            background: 'rgba(10, 15, 26, 0.78)', backdropFilter: 'blur(12px)',
+            border: `1px solid ${currentMode.accent}66`,
+            borderTop: `3px solid ${currentMode.accent}`,
+            borderRadius: 10, padding: '16px 22px',
+            boxShadow: `0 18px 48px rgba(0,0,0,0.58), 0 0 32px ${currentMode.accent}22`
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 280px', minWidth: 230 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <span className="mf-badge" style={{ borderColor: currentMode.accent, color: currentMode.accent, background: `${currentMode.accent}18` }}>
+                  {currentMode.tag}
+                </span>
+                <span style={{ fontSize: 11, fontWeight: 800, color: '#94a3b8', letterSpacing: '0.14em' }}>
+                  {currentMode.subtitle}
+                </span>
+              </div>
+              <div className="font-display" style={{ fontSize: 30, fontWeight: 800, letterSpacing: '0.06em', lineHeight: 1.05, color: '#f8fafc' }}>
+                {currentMode.title}
+              </div>
+              <p style={{ fontSize: 12.5, color: '#cbd5e1', marginTop: 4, lineHeight: 1.35 }}>
+                {currentMode.desc}
+              </p>
+            </div>
+
+            {/* Mode-specific action area */}
+            <div style={{ flex: '0 1 auto', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end', minWidth: 220 }}>
+              {currentMode.id === 'quick_1v1' && (
+                <button
+                  className="mf-btn mf-btn-primary"
+                  style={{ padding: '12px 28px', fontSize: 14, fontWeight: 800, letterSpacing: '0.12em', minWidth: 210 }}
+                  onClick={() => joinQueue('quick_1v1')}
+                >
+                  <Swords size={16} /> QUEUE QUICK 1v1
+                </button>
+              )}
+
+              {currentMode.id === 'ranked_1v1' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: 280 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <RankBadge rating={profile.localRating} size={46} />
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: rankInfo.tier.accent }}>{rankInfo.fullLabel.toUpperCase()}</div>
+                      <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                        {profile.localRating} RP • {profile.wins}W / {profile.losses}L
+                      </div>
+                    </div>
+                  </div>
+                  <AnimatedRankBar prevRating={profile.localRating} nextRating={profile.localRating} showDelta={false} durationMs={300} />
+                  <button
+                    className="mf-btn mf-btn-cyan"
+                    style={{ padding: '11px 22px', fontSize: 13.5, fontWeight: 800, letterSpacing: '0.12em', width: '100%' }}
+                    onClick={() => joinQueue('ranked_1v1')}
+                  >
+                    <Trophy size={15} /> QUEUE RANKED
+                  </button>
+                </div>
+              )}
+
+              {currentMode.id === 'ffa_4p' && (
+                <button
+                  className="mf-btn mf-btn-primary"
+                  style={{ padding: '12px 28px', fontSize: 14, fontWeight: 800, letterSpacing: '0.12em', minWidth: 210, borderColor: '#f07148' }}
+                  onClick={() => joinQueue('ffa_4p')}
+                >
+                  <Users size={16} /> QUEUE 4P FFA
+                </button>
+              )}
+
+              {currentMode.id === 'private' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 265 }}>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <button
+                      className={`mf-btn mf-btn-sm ${privateMode === 'private_1v1' ? 'mf-btn-cyan' : ''}`}
+                      style={{ flex: 1 }}
+                      onClick={() => { setPrivateMode('private_1v1'); soundEngine.modeSwitch(); }}
+                    >
+                      1v1
+                    </button>
+                    <button
+                      className={`mf-btn mf-btn-sm ${privateMode === 'private_ffa' ? 'mf-btn-cyan' : ''}`}
+                      style={{ flex: 1 }}
+                      onClick={() => { setPrivateMode('private_ffa'); soundEngine.modeSwitch(); }}
+                    >
+                      1v1v1v1
+                    </button>
+                  </div>
+                  <button className="mf-btn mf-btn-primary mf-btn-sm" onClick={createPrivateRoom}>
+                    Create Room ({privateMode === 'private_ffa' ? '4P' : '1v1'})
+                  </button>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <input
+                      className="mf-input font-mono"
+                      style={{ padding: '5px 8px', fontSize: 11.5 }}
+                      placeholder="MF-XXXX"
+                      value={joinCode}
+                      onChange={(e) => setJoinCode(e.target.value)}
+                    />
+                    <button className="mf-btn mf-btn-sm mf-btn-cyan" onClick={joinPrivateRoom}>Join</button>
+                  </div>
+                </div>
+              )}
+
+              {currentMode.id === 'practice' && (
+                <button
+                  className="mf-btn mf-btn-primary"
+                  style={{ padding: '12px 26px', fontSize: 13.5, fontWeight: 800, letterSpacing: '0.1em', minWidth: 215 }}
+                  onClick={() => {
+                    if (!guardReady()) return;
+                    soundEngine.click();
+                    onStartMatch({
+                      matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+                      mode: 'practice',
+                      arenaId: selectedArena
+                    });
+                  }}
+                >
+                  <Crosshair size={16} /> ENTER TRAINING ARENA
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Clickable Mode Tabs & Indicators */}
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+            {MODE_LIST.map((m, idx) => {
+              const active = idx === selectedIdx;
+              return (
+                <button
+                  key={m.id}
+                  onClick={() => { setSelectedIdx(idx); soundEngine.modeSwitch(); }}
+                  style={{
+                    padding: '4px 12px',
+                    borderRadius: 999,
+                    border: `1px solid ${active ? m.accent : 'rgba(148,163,184,0.22)'}`,
+                    background: active ? `${m.accent}24` : 'transparent',
+                    color: active ? '#f8fafc' : '#94a3b8',
+                    fontSize: 10.5,
+                    fontWeight: 800,
+                    letterSpacing: '0.09em',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {m.title}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* 5 Battle Mode Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(225px, 1fr))', gap: 12, marginBottom: 20 }}>
-        <div className="mf-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid #e69d1e' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Swords size={20} color="#e69d1e" />
-            <span className="mf-badge mf-rarity-common">UNRANKED</span>
-          </div>
-          <div className="font-display" style={{ fontSize: 17, fontWeight: 700 }}>Quick Match — 1v1</div>
-          <p style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1 }}>
-            Direct 1v1 player duel against an available opponent. No rating change.
-          </p>
-          <button className="mf-btn mf-btn-primary mf-btn-sm" onClick={() => joinQueue('quick_1v1')}>Queue Quick 1v1</button>
-        </div>
-
-        <div className="mf-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid #38bdf8' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Trophy size={20} color="#38bdf8" />
-            <span className="mf-badge mf-rarity-rare">RANKED • LOCAL</span>
-          </div>
-          <div className="font-display" style={{ fontSize: 17, fontWeight: 700 }}>Ranked — 1v1</div>
-          <p style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1 }}>
-            Matches locally reported ratings ({profile.localRating}); search range widens over wait time.
-          </p>
-          <button className="mf-btn mf-btn-cyan mf-btn-sm" onClick={() => joinQueue('ranked_1v1')}>Queue Ranked 1v1</button>
-        </div>
-
-        <div className="mf-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid #f07148' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Users size={20} color="#f07148" />
-            <span className="mf-badge mf-rarity-epic">UNRANKED</span>
-          </div>
-          <div className="font-display" style={{ fontSize: 17, fontWeight: 700 }}>FREE FOR ALL — 1v1v1v1</div>
-          <p style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1 }}>
-            Four-Player Free-for-All elimination. No teams. Last surviving mech wins 1st–4th.
-          </p>
-          <button className="mf-btn mf-btn-primary mf-btn-sm" onClick={() => joinQueue('ffa_4p')}>Queue 4-Player FFA</button>
-        </div>
-
-        <div className="mf-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid #48b89f' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Users size={20} color="#48b89f" />
-            <span className="mf-badge mf-tag-ok">UNRANKED</span>
-          </div>
-          <div className="font-display" style={{ fontSize: 17, fontWeight: 700 }}>Private Room</div>
-          <div style={{ display: 'flex', gap: 4 }}>
-            <button className={`mf-btn mf-btn-sm ${privateMode === 'private_1v1' ? 'mf-btn-cyan' : ''}`} style={{ flex: 1 }} onClick={() => setPrivateMode('private_1v1')}>1v1</button>
-            <button className={`mf-btn mf-btn-sm ${privateMode === 'private_ffa' ? 'mf-btn-cyan' : ''}`} style={{ flex: 1 }} onClick={() => setPrivateMode('private_ffa')}>1v1v1v1</button>
-          </div>
-          <button className="mf-btn mf-btn-sm" onClick={createPrivateRoom}>Create Room</button>
-          <div style={{ display: 'flex', gap: 4 }}>
-            <input className="mf-input font-mono" style={{ padding: '4px 8px', fontSize: 11 }} placeholder="MF-XXXX" value={joinCode} onChange={(e) => setJoinCode(e.target.value)} />
-            <button className="mf-btn mf-btn-sm mf-btn-cyan" onClick={joinPrivateRoom}>Join</button>
-          </div>
-        </div>
-
-        <div className="mf-panel" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, borderTop: '2px solid #e5be4f' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Crosshair size={20} color="#e5be4f" />
-            <span className="mf-badge mf-rarity-uncommon">UNRANKED</span>
-          </div>
-          <div className="font-display" style={{ fontSize: 17, fontWeight: 700 }}>Practice Arena</div>
-          <p style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1 }}>
-            Test manual movement, mouse aim, weapons, abilities, target dummies, and arena hazards solo.
-          </p>
-          <button
-            className="mf-btn mf-btn-primary mf-btn-sm"
-            onClick={() => {
-              if (!guardReady()) return;
-              soundEngine.click();
-              onStartMatch({
-                matchId: `prac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-                mode: 'practice',
-                arenaId: selectedArena
-              });
-            }}
-          >
-            Enter Practice
-          </button>
-        </div>
-      </div>
-
-      {/* 6 Combat Arenas Selector */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.65fr 1fr', gap: 16, alignItems: 'start' }}>
+      {/* Arena Selection & Match History Strip Below Stage */}
+      <div style={{ padding: 20, maxWidth: 1380, width: '100%', margin: '0 auto', display: 'grid', gridTemplateColumns: '1.7fr 1fr', gap: 16, alignItems: 'start' }}>
         <div className="mf-panel" style={{ padding: 16 }}>
           <div className="font-display" style={{ fontSize: 16, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
             <MapPin size={16} color="#e69d1e" /> Select Combat Arena ({ARENAS.length} Arenas)
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(215px, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 10 }}>
             {ARENAS.map((a) => {
               const active = selectedArena === a.id;
               return (

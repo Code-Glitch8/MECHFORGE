@@ -590,7 +590,21 @@ export class CombatVfxSystem {
       const vx = p.vx || 0;
       const vy = p.vy || 0;
       const vz = p.vz || 0;
-      if (k === 'rocket') {
+      if (k === 'bomb') {
+        // Heavy arcing plasma bomb trail: pulsing violet-cyan core + thick smoke + arc sparks!
+        this.spawnParticle({
+          x: p.x - vx * 0.02, y: p.y - vy * 0.02, z: p.z - vz * 0.02,
+          vx: (Math.random() - 0.5) * 1.6, vy: 0.4 + Math.random() * 1.2, vz: (Math.random() - 0.5) * 1.6,
+          color: '#e9d5ff', colorTo: '#7c3aed',
+          kind: 'glow', life: 0.24, startScale: 1.05, endScale: 0.22, gravity: 0, additive: true
+        });
+        this.spawnParticle({
+          x: p.x, y: p.y, z: p.z,
+          vx: (Math.random() - 0.5) * 1.4, vy: 0.5 + Math.random() * 0.8, vz: (Math.random() - 0.5) * 1.4,
+          color: '#475569', colorTo: '#1e1b4b',
+          kind: 'smoke', life: 0.55, startScale: 0.85, endScale: 2.3, startOpacity: 0.44, gravity: -1.1, additive: false
+        });
+      } else if (k === 'rocket') {
         // Thick rocket exhaust flame + billowing white-grey smoke trail + embers!
         this.spawnParticle({
           x: p.x - vx * 0.02, y: p.y - vy * 0.02, z: p.z - vz * 0.02,
@@ -672,6 +686,14 @@ export class CombatVfxSystem {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.08, 8, 20), coreMat);
       ring.rotation.x = Math.PI / 2;
       g.add(disc, ring);
+    } else if (kind === 'bomb') {
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.46, 2), new THREE.MeshStandardMaterial({ color: '#1e1b4b', emissive: '#9333ea', emissiveIntensity: 1.7, metalness: 0.55, roughness: 0.2 }));
+      const shell = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.09, 10, 24), glowMat);
+      shell.rotation.x = Math.PI / 2;
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.06, 8, 22), coreMat);
+      band.rotation.y = Math.PI / 3;
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(0.84, 14, 10), haloMat);
+      g.add(halo, core, shell, band);
     } else if (kind === 'rocket') {
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.92, 10), new THREE.MeshStandardMaterial({ color: '#e2eaf2', metalness: 0.65, roughness: 0.28 }));
       body.rotation.x = Math.PI / 2;

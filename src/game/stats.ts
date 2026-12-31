@@ -139,6 +139,7 @@ export function computeRobotStats(design: RobotDesign): RobotStats {
   let stability = 50;
   let jumpPower = 0;
   let flightCapability = 0;
+  let flightCeiling = 0;
   let detectionRange = 0;
   let dpsEstimate = 0;
   let damageReduction = 0;
@@ -248,6 +249,7 @@ export function computeRobotStats(design: RobotDesign): RobotStats {
       if (def.capabilities.includes('flight')) {
         canFly = true;
         flightCapability = Math.max(flightCapability, def.flightLift ?? 80);
+        flightCeiling = Math.max(flightCeiling, def.flightCeiling ?? 28);
       }
       if (def.capabilities.includes('hover')) {
         canHover = true;
@@ -461,6 +463,7 @@ export function computeRobotStats(design: RobotDesign): RobotStats {
     acceleration: Math.round(acceleration * 10) / 10,
     stability: Math.round(stability),
     flightCapability: Math.round(flightCapability),
+    flightCeiling: Math.round(flightCeiling),
     structuralBalance,
     offensiveRating,
     defensiveRating,
