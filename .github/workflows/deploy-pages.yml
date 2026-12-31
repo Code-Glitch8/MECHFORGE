@@ -46,6 +46,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Deploy to GitHub Pages
+      # GitHub Pages may also run its legacy branch/Jekyll publisher. Let that
+      # job finish first so it cannot overwrite the compiled Vite artifact.
+      - name: Wait for legacy branch-based Pages publication to finish
+        run: sleep 30
+
+      - name: Deploy compiled Vite site to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
